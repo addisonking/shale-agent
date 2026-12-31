@@ -95,3 +95,7 @@ uv run python evals/bridge.py                  # what shale says to it and back:
 ```
 
 run them after touching the prompt, the loop or the guard. add `NO_LABEL=1` for apps that hide their button names.
+
+## license
+
+[MIT](LICENSE)
