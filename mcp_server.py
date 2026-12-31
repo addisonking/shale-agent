@@ -891,7 +891,8 @@ def main() -> None:
             try:
                 out.write(json.dumps(reply) + "\n")
             except (BrokenPipeError, ValueError):
-                return
+                break
+    pointer.settle()
 
 
 if __name__ == "__main__":

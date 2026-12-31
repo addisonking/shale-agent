@@ -156,6 +156,12 @@ def give_back(x: float, y: float, after: float | None) -> None:
             _hide(False)
 
 
+def settle() -> None:
+    """Before this process ends: a click that just went out still has the mouse. `shale "do this"` quits the moment it's done."""
+    if back := _back:
+        back.join(BACK_RIGHT + 0.1)
+
+
 def _return() -> None:
     global _home, _back
     with _lock:
@@ -287,7 +293,7 @@ def main() -> None:
         animate(ring, "opacity", 1, 0, 0.45)
         animate(glow, "shadowOpacity", 1, 0.55, 0.45)
 
-    at = {"now": (0.0, 0.0), "from": (0.0, 0.0), "to": (0.0, 0.0), "began": 0.0, "secs": 0.0, "press": False, "shown": False}
+    at = {"now": (0.0, 0.0), "from": (0.0, 0.0), "to": (0.0, 0.0), "began": 0.0, "secs": 0.0, "press": False, "shown": False, "alone": False}
     timers: dict[str, object] = {}
 
     def stop(name: str) -> None:
@@ -341,7 +347,8 @@ def main() -> None:
             at["shown"] = False
             animate(arrow, "transform.scale", 1, 0.6, 0.22, keep=True)
             fade(0, 0.22, lambda: panel.orderOut_(None))
-        later("quit", QUIT, lambda: os._exit(0))
+        if not at["alone"]:
+            later("quit", QUIT, lambda: os._exit(0))
 
     def go(x: float, y: float, press: bool, secs: float, fx: float, fy: float) -> None:
         stop("quit")
@@ -379,7 +386,14 @@ def main() -> None:
         for line in sys.stdin:
             if line.strip():
                 AppHelper.callAfter(hear, line)
-        os._exit(0)  # the agent is gone
+        AppHelper.callAfter(gone)
+
+    def gone() -> None:
+        """The agent is, however that went. The last click may be from just now, so it fades like always."""
+        at["alone"] = True
+        if at["shown"]:
+            later("idle", 0.3, hide)
+        later("quit", 0.7 if at["shown"] or "faded" in timers else 0, lambda: os._exit(0))
 
     threading.Thread(target=read, daemon=True).start()
     later("quit", QUIT, lambda: os._exit(0))

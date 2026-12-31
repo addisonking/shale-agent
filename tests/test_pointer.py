@@ -177,6 +177,20 @@ def test_without_a_drawing_process_it_only_isnt_seen(monkeypatch):
     pointer.show(1, 1)
 
 
+def test_the_mouse_is_back_before_the_agent_quits(monkeypatch):
+    """With the real timer: `shale "do this"` closes the pipe right after the last click."""
+    warped = []
+    monkeypatch.setattr(pointer, "_mouse", lambda: (900.0, 60.0))
+    monkeypatch.setattr(pointer, "_hide", lambda on: None)
+    monkeypatch.setattr(pointer.Quartz, "CGWarpMouseCursorPosition", warped.append)
+    monkeypatch.setattr(pointer.Quartz, "CGAssociateMouseAndMouseCursorPosition", lambda on: None)
+    pointer.settle()  # nothing to wait for
+    pointer.borrow()
+    pointer.give_back(900.0, 60.0, pointer.BACK)
+    pointer.settle()
+    assert warped == [(900, 60)] and pointer._home is pointer._back is None
+
+
 def test_it_ends_with_the_agent():
     """Whatever ended it: the pipe closes."""
     it = subprocess.Popen([sys.executable, pointer.__file__], stdin=subprocess.PIPE)
