@@ -23,11 +23,15 @@ BLUE = "2f95ff"  # what commands are on the island
 VOICE_IDLE, IDLE = 30.0, 10.0  # fades by itself after this long. A spoken command says when it's over, an agent on MCP never does
 QUIT = 60.0  # nothing shown for this long: the process goes too
 BACK, BACK_RIGHT = 0.15, 0.6  # when the mouse goes back after a click. Some apps open their context menu where the mouse is by then
+LANDS = 0.6  # the longest a click waits for the pointer. The first one may find it still starting
 NOTICE = 0.05  # macOS needs a moment before it says the mouse is where we just put it
 
 idle = VOICE_IDLE
 _lock = threading.RLock()
 _drawing: subprocess.Popen | None = None
+_news = threading.Condition()
+_shown = _landed = 0  # moves asked for, and the last one that got there
+_mute = False  # it didn't say so in time. No more waiting until it does
 _home: tuple[float, float] | None = None  # where the user had the mouse, while we have it
 _left: tuple[tuple[float, float], float] = ((0.0, 0.0), 0.0)  # where we put it, and when
 _back: threading.Timer | None = None
@@ -41,13 +45,25 @@ _hidden = False
 
 def warm() -> None:
     """Have it ready: it takes a moment to start."""
-    global _drawing
+    global _drawing, _mute
     with _lock:
         if _drawing is None or _drawing.poll() is not None:
             if _drawing:
                 _drawing.stdin.close()
-            _drawing = subprocess.Popen([sys.executable, os.path.abspath(__file__)], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)  # what goes wrong there is in our log
+            _drawing = subprocess.Popen([sys.executable, os.path.abspath(__file__)], stdin=subprocess.PIPE, stdout=subprocess.PIPE)  # what goes wrong there is in our log
             os.set_blocking(_drawing.stdin.fileno(), False)
+            _mute = False
+            threading.Thread(target=_listen, args=(_drawing,), daemon=True).start()
+
+
+def _listen(it: subprocess.Popen) -> None:
+    """It says which move got there."""
+    global _landed, _mute
+    for line in it.stdout:
+        with _news:
+            _landed, _mute = max(_landed, int(line)), False
+            _news.notify_all()
+    it.stdout.close()
 
 
 def _tell(line: str, start: bool = False) -> None:
@@ -62,9 +78,29 @@ def _tell(line: str, start: bool = False) -> None:
             pass
 
 
-def show(x: float, y: float, press: bool = False) -> None:
+def show(x: float, y: float, press: bool = False) -> int:
+    global _shown
     fx, fy = _home or _mouse()  # the first time it comes from where the user's own is
-    _tell(f"to {x:.1f} {y:.1f} {int(press)} {idle:g} {fx:.1f} {fy:.1f}", start=True)
+    _shown += 1
+    _tell(f"to {x:.1f} {y:.1f} {int(press)} {idle:g} {fx:.1f} {fy:.1f} {_shown}", start=True)
+    return _shown
+
+
+def lands(move: int, given_up=lambda: False) -> None:
+    """Wait until it's there: a click while it's still on its way looks like it happened somewhere else. Never for long, and not at all
+    for one that isn't drawn."""
+    global _mute
+    until = time.monotonic() + LANDS
+    with _news:
+        while _landed < move and not _mute and _drawing and _drawing.poll() is None and not given_up():
+            if (left := until - time.monotonic()) <= 0:
+                _mute = True
+                break
+            _news.wait(min(left, 0.02))
+
+
+def reach(x: float, y: float, given_up=lambda: False) -> None:
+    lands(show(x, y), given_up)
 
 
 def stay() -> None:
@@ -293,7 +329,13 @@ def main() -> None:
         animate(ring, "opacity", 1, 0, 0.45)
         animate(glow, "shadowOpacity", 1, 0.55, 0.45)
 
-    at = {"now": (0.0, 0.0), "from": (0.0, 0.0), "to": (0.0, 0.0), "began": 0.0, "secs": 0.0, "press": False, "shown": False, "alone": False}
+    def there(move: int) -> None:
+        try:
+            os.write(1, f"{move}\n".encode())
+        except OSError:  # nobody is listening any more
+            pass
+
+    at = {"now": (0.0, 0.0), "from": (0.0, 0.0), "to": (0.0, 0.0), "began": 0.0, "secs": 0.0, "press": False, "shown": False, "alone": False, "move": 0}
     timers: dict[str, object] = {}
 
     def stop(name: str) -> None:
@@ -335,6 +377,7 @@ def main() -> None:
         lean(-0.2 * dx / far * min(1.0, far / 300) * math.sin(math.pi * t))
         if t >= 1:
             stop("frame")
+            there(at["move"])
             if at["press"]:
                 at["press"] = False
                 pressed()
@@ -350,7 +393,7 @@ def main() -> None:
         if not at["alone"]:
             later("quit", QUIT, lambda: os._exit(0))
 
-    def go(x: float, y: float, press: bool, secs: float, fx: float, fy: float) -> None:
+    def go(x: float, y: float, press: bool, secs: float, fx: float, fy: float, move: float) -> None:
         stop("quit")
         stop("faded")
         if not at["shown"]:
@@ -362,21 +405,24 @@ def main() -> None:
         fade(1, 0.1)
         later("idle", secs, hide)
         if at["press"]:
-            at["then"] = x, y, press  # first there, then on: a drag, or two quick clicks. With more than that it skips some, not to fall behind
+            at["then"] = x, y, press, int(move)  # first there, then on: a drag, or two quick clicks. With more than that it skips some, not to fall behind
         else:
-            glide(x, y, press)
+            glide(x, y, press, int(move))
 
-    def glide(x: float, y: float, press: bool) -> None:
+    def glide(x: float, y: float, press: bool, move: int) -> None:
         still = Cocoa.NSWorkspace.sharedWorkspace().accessibilityDisplayShouldReduceMotion()
         far = math.hypot(x - at["now"][0], y - at["now"][1])
-        # quick: the click doesn't wait for it
-        at.update({"from": at["now"], "to": (x, y), "began": time.monotonic(), "secs": 0 if still or far < 1 else min(0.3, 0.14 + far / 6000), "press": press})
-        later("frame", 1 / 120, frame, again=True)
+        # quick: the click waits for it
+        at.update({"from": at["now"], "to": (x, y), "began": time.monotonic(), "secs": 0 if still or far < 1 else min(0.22, 0.1 + far / 8000), "press": press, "move": move})
+        if at["secs"]:
+            later("frame", 1 / 120, frame, again=True)
+        else:
+            frame()
 
     def hear(line: str) -> None:
         what, *n = line.split()
         if what == "to":
-            go(float(n[0]), float(n[1]), n[2] == "1", *map(float, n[3:6]))
+            go(float(n[0]), float(n[1]), n[2] == "1", *map(float, n[3:7]))
         elif what == "stay" and at["shown"]:
             later("idle", float(n[0]), hide)
         elif what == "over" and at["shown"]:

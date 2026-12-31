@@ -523,7 +523,9 @@ def _point(st: State, el: Element, press: bool = False) -> None:
     if box and box[2] > 0 and box[3] > 0:
         at = box[0] + box[2] / 2, box[1] + box[3] / 2
         if int(sky.top_window(*at).get("kCGWindowOwnerPID", 0)) == st.pid:
-            pointer.show(*at, press)
+            pointer.reach(*at)
+            if press:
+                pointer.show(*at, press)
 
 
 def _perform(st: State, el: Element, raw: str) -> bool:
@@ -566,6 +568,9 @@ def click(app: str, element_index: str | int | None = None, x: float | None = No
     on_top(st, at)
     if plain and (real := sky.label_at(*at)):
         hold(guards.label_kind(real), asked, _short(str(real), 60))
+    if sky.LIVE:
+        pointer.reach(*at)
+        on_top(st, at)  # that took a moment
     sky._mouse_click(*at, "left" if plain else "right", click_count)
     return f"Clicked {what}" if el else f"Clicked at ({x:g}, {y:g})" + (f", on {_short(str(real), 60)}" if plain and real else "")
 
@@ -823,6 +828,7 @@ def call(name: str, args: dict[str, Any]) -> dict[str, Any]:
         args = check(name, args)
         do = TOOLS[name][0]
         if sky.LIVE:
+            pointer.warm()  # the first look is well before the first click
             pointer.stay()
         if name in LOOKS:
             got = do(**args)

@@ -26,6 +26,7 @@ def mac(monkeypatch):
             monkeypatch.setattr(pointer.threading, "current_thread", lambda: self)
             self.do()
     monkeypatch.setattr(pointer, "threading", N(Timer=Timer, current_thread=lambda: None))
+    monkeypatch.setattr(pointer, "_drawing", None)
     monkeypatch.setattr(pointer, "time", N(monotonic=lambda: mac.clock))
     monkeypatch.setattr(pointer, "_mouse", lambda: mac.mouse)
     monkeypatch.setattr(pointer, "_tell", lambda line, start=False: mac.told.append(line))
@@ -50,7 +51,8 @@ def mac(monkeypatch):
 
 def test_the_mouse_goes_back_after_a_click(mac):
     sky._mouse_click(300, 200)
-    assert mac.mouse == (300, 200) and mac.told[0].startswith("to 300.0 200.0 1 ") and mac.told[0].endswith(" 900.0 60.0"), "it comes from where theirs is"
+    assert mac.mouse == (300, 200) and [line.split()[:4] for line in mac.told] == [["to", "300.0", "200.0", "0"], ["to", "300.0", "200.0", "1"]]
+    assert mac.told[0].split()[5:7] == ["900.0", "60.0"], "it comes from where theirs is"
     mac.later()
     assert mac.mouse == (900, 60) and [t.secs for t in mac.timers] == [pointer.BACK]
     sky._mouse_click(300, 200, "right")  # where the mouse is, is where some apps open the menu
@@ -159,9 +161,9 @@ def test_other_agents_moves_show_too(monkeypatch, on_top, shown):
     monkeypatch.setattr(sky, "top_window", lambda x, y: {"kCGWindowOwnerPID": on_top})
     monkeypatch.setattr(m, "_box", lambda node: (100, 100, 40, 20))
     monkeypatch.setattr(m, "AXUIElementPerformAction", lambda node, raw: 0)
-    monkeypatch.setattr(pointer, "show", lambda *a: told.append(a))
+    monkeypatch.setattr(pointer, "show", lambda *a: told.append(a) or 0)
     assert m._perform(m.State(7, "Chat", None), m.Element(None, "AXButton", "Send"), "AXPress")
-    assert told == ([(120, 110, True)] if shown else [])
+    assert told == ([(120, 110), (120, 110, True)] if shown else [])
 
 
 def test_without_a_drawing_process_it_only_isnt_seen(monkeypatch):
@@ -196,3 +198,51 @@ def test_it_ends_with_the_agent():
     it = subprocess.Popen([sys.executable, pointer.__file__], stdin=subprocess.PIPE)
     it.stdin.close()
     assert it.wait(20) == 0
+
+
+class Drawn:
+    """A drawing process that says it's there after so many looks."""
+
+    def __init__(self, monkeypatch, looks=3, dead=False):
+        self.looks, self.dead, self.waited = looks, dead, 0
+        for name, value in dict(_drawing=self, _shown=0, _landed=0, _mute=False, _tell=lambda *a, **k: None, _mouse=lambda: (0.0, 0.0), _news=self).items():
+            monkeypatch.setattr(pointer, name, value)
+        monkeypatch.setattr(pointer, "time", N(monotonic=lambda: self.waited * 0.02))
+
+    def poll(self): return 1 if self.dead else None
+    def __enter__(self): return self
+    def __exit__(self, *a): pass
+
+    def wait(self, secs):
+        self.waited += 1
+        if self.waited == self.looks:
+            pointer._landed = pointer._shown
+
+
+def test_nothing_is_clicked_before_the_pointer_is_there(monkeypatch):
+    """The click went out as it left: it was still flying when the page opened (Dec 31 2026)."""
+    it, clicked = Drawn(monkeypatch), []
+    monkeypatch.setattr(sky, "LIVE", True)
+    monkeypatch.setattr(sky.time, "sleep", lambda s: None)
+    monkeypatch.setattr(pointer, "borrow", lambda hide: None)
+    monkeypatch.setattr(pointer, "give_back", lambda *a: None)
+    monkeypatch.setattr(sky, "_post", lambda ev, flags=0: clicked.append(it.waited))
+    sky._mouse_click(300, 200)
+    assert clicked == [3, 3, 3]
+    # they said stop while it was on its way
+    clicked.clear()
+    it.waited, it.looks = 0, 9
+    monkeypatch.setattr(sky, "STOP_EVENT", N(is_set=lambda: it.waited >= 2))
+    sky._mouse_click(500, 200)
+    assert not clicked and it.waited == 2
+
+
+def test_it_never_waits_for_long(monkeypatch):
+    it = Drawn(monkeypatch, looks=10**6)
+    pointer.reach(1, 1)
+    assert it.waited == pytest.approx(pointer.LANDS / 0.02, abs=1)
+    pointer.reach(2, 2)  # it doesn't answer: once is enough
+    assert it.waited == pytest.approx(pointer.LANDS / 0.02, abs=1)
+    gone = Drawn(monkeypatch, dead=True)
+    pointer.reach(1, 1)
+    assert not gone.waited
