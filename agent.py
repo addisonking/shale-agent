@@ -46,6 +46,7 @@ import guard as guards  # noqa: E402
 import hands  # noqa: E402
 import keep  # noqa: E402
 import player  # noqa: E402
+import pointer  # noqa: E402
 import sky  # noqa: E402
 import speech  # noqa: E402
 from button import Button  # noqa: E402
@@ -67,6 +68,8 @@ CONSOLE = Console(write)
 
 def tell(state: str, text: str = "") -> None:
     CONSOLE.ended(state, text)
+    if state in ("done", "waiting", "stopped", "error"):
+        pointer.over()
     write({"state": state, "text": text})
 
 
@@ -179,7 +182,7 @@ def main() -> None:
     sky.LIVE = player.LIVE = controls.LIVE = not os.environ.get("SKY_DRY")  # these hands are for the real desktop (evals/bridge.py runs this too)
     brain, eyes = Brain(), Eyes()
     button = Button()
-    button.on_use, button.on_press = brain.use, lambda: (CONSOLE.pressed(), eyes.open(), brain.warm())
+    button.on_use, button.on_press = brain.use, lambda: (CONSOLE.pressed(), eyes.open(), brain.warm(), sky.LIVE and pointer.warm())
     button.on_verbose, button.on_heard, button.on_final = lambda on: setattr(CONSOLE, "on", on), CONSOLE.heard, CONSOLE.final
     threading.Thread(target=button.read, daemon=True).start()
     threading.Thread(target=offer, args=(brain,), daemon=True).start()

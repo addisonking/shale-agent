@@ -12,8 +12,9 @@ import subprocess
 import tempfile
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 import Cocoa
 import httpx
@@ -24,6 +25,7 @@ import backend
 import controls
 import guard as guards
 import player
+import pointer
 import quirks
 import speech
 from ApplicationServices import (
@@ -804,13 +806,14 @@ def scroll_front(dy: int) -> None:
         d = Quartz.CGDisplayBounds(Quartz.CGMainDisplayID())
         b = d.origin.x, d.origin.y, d.size.width, d.size.height
     at = b[0] + b[2] / 2, b[1] + b[3] / 2
-    _post(Quartz.CGEventCreateMouseEvent(_SOURCE, Quartz.kCGEventMouseMoved, at, 0))
-    time.sleep(0.015)
-    while dy and not STOP_EVENT.is_set():
-        part = max(-40, min(40, dy))
-        _post(Quartz.CGEventCreateScrollWheelEvent(_SOURCE, Quartz.kCGScrollEventUnitPixel, 1, part * 80))
-        dy -= part
-        time.sleep(0.012)
+    with _borrowed(*at):
+        _post(Quartz.CGEventCreateMouseEvent(_SOURCE, Quartz.kCGEventMouseMoved, at, 0))
+        time.sleep(0.015)
+        while dy and not STOP_EVENT.is_set():
+            part = max(-40, min(40, dy))
+            _post(Quartz.CGEventCreateScrollWheelEvent(_SOURCE, Quartz.kCGScrollEventUnitPixel, 1, part * 80))
+            dy -= part
+            time.sleep(0.012)
 
 
 _BROWSERS: set[str] | None = None
@@ -1277,13 +1280,13 @@ def running_app(pid: int):
 
 def top_window(px: float, py: float) -> dict[str, Any]:
     """What is on top at a point: a window, an open menu, anything that floats. As big as the screen and not a normal window it's only
-    see-through: the Dock always has one of those. Shale's own don't count."""
+    see-through: the Dock always has one of those. Shale's own don't count, nor does the agent's pointer, which is on top of every spot it clicks."""
     whole = Quartz.CGDisplayBounds(Quartz.CGMainDisplayID()).size
     for w in Quartz.CGWindowListCopyWindowInfo(
         Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements, Quartz.kCGNullWindowID
     ) or []:
         b = w.get("kCGWindowBounds") or {}
-        if w.get("kCGWindowOwnerName") == "Shale" or w.get("kCGWindowAlpha", 1) <= 0 or not (
+        if w.get("kCGWindowOwnerName") == "Shale" or w.get("kCGWindowLayer", 0) == pointer.LAYER or w.get("kCGWindowAlpha", 1) <= 0 or not (
                 b.get("X", 0) <= px < b.get("X", 0) + b.get("Width", 0) and b.get("Y", 0) <= py < b.get("Y", 0) + b.get("Height", 0)):
             continue
         if w.get("kCGWindowLayer", 0) != 0 and b.get("Width", 0) * b.get("Height", 0) > 0.8 * whole.width * whole.height:
@@ -1462,38 +1465,70 @@ def _post(ev, flags=0) -> None:
     Quartz.CGEventPost(Quartz.kCGHIDEventTap, ev)
 
 
-def _mouse_click(x: float, y: float, button: str = "left", clicks: int = 1) -> None:
-    pt = (x, y)
-    _post(Quartz.CGEventCreateMouseEvent(_SOURCE, Quartz.kCGEventMouseMoved, pt, 0))
-    time.sleep(0.004)
-    if button == "right":
-        down_t, up_t, btn = Quartz.kCGEventRightMouseDown, Quartz.kCGEventRightMouseUp, Quartz.kCGMouseButtonRight
-    else:
-        down_t, up_t, btn = Quartz.kCGEventLeftMouseDown, Quartz.kCGEventLeftMouseUp, Quartz.kCGMouseButtonLeft
+@contextmanager
+def _borrowed(x: float, y: float, back: float | None = pointer.BACK, press: bool = False, to: tuple[float, float] | None = None) -> Iterator[None]:
+    """The user's mouse is ours for one move at x, y, or from there `to` somewhere. The agent's own pointer goes along."""
+    if not LIVE:  # evals and tests
+        yield
+        return
+    pointer.borrow(hide=back is not None)
+    pointer.show(x, y, press)
+    try:
+        yield
+        if to:
+            pointer.show(*to)
+    finally:
+        pointer.give_back(*(to or (x, y)), back)
 
-    for c in range(1, clicks + 1):
-        ev_d = Quartz.CGEventCreateMouseEvent(_SOURCE, down_t, pt, btn)
-        Quartz.CGEventSetIntegerValueField(ev_d, Quartz.kCGMouseEventClickState, c)
-        _post(ev_d)
-        time.sleep(0.008)
-        ev_u = Quartz.CGEventCreateMouseEvent(_SOURCE, up_t, pt, btn)
-        Quartz.CGEventSetIntegerValueField(ev_u, Quartz.kCGMouseEventClickState, c)
-        _post(ev_u)
-        if c < clicks:
-            time.sleep(0.015)
+
+def _hover(x: float, y: float) -> None:
+    """Stays there until the next move: what shows up under a mouse goes when it leaves."""
+    with _borrowed(x, y, back=None):
+        _post(Quartz.CGEventCreateMouseEvent(_SOURCE, Quartz.kCGEventMouseMoved, (x, y), 0))
+
+
+def _wheel(x: float, y: float, dy: int, dx: int) -> None:
+    """In pixels, and over that spot: it goes to whatever is under the mouse."""
+    with _borrowed(x, y):
+        _post(Quartz.CGEventCreateMouseEvent(_SOURCE, Quartz.kCGEventMouseMoved, (x, y), 0))
+        time.sleep(0.015)
+        _post(Quartz.CGEventCreateScrollWheelEvent(_SOURCE, Quartz.kCGScrollEventUnitPixel, 2, dy, dx))
+
+
+def _mouse_click(x: float, y: float, button: str = "left", clicks: int = 1) -> None:
+    with _borrowed(x, y, pointer.BACK_RIGHT if button == "right" else pointer.BACK, press=True):
+        pt = (x, y)
+        _post(Quartz.CGEventCreateMouseEvent(_SOURCE, Quartz.kCGEventMouseMoved, pt, 0))
+        time.sleep(0.004)
+        if button == "right":
+            down_t, up_t, btn = Quartz.kCGEventRightMouseDown, Quartz.kCGEventRightMouseUp, Quartz.kCGMouseButtonRight
+        else:
+            down_t, up_t, btn = Quartz.kCGEventLeftMouseDown, Quartz.kCGEventLeftMouseUp, Quartz.kCGMouseButtonLeft
+
+        for c in range(1, clicks + 1):
+            ev_d = Quartz.CGEventCreateMouseEvent(_SOURCE, down_t, pt, btn)
+            Quartz.CGEventSetIntegerValueField(ev_d, Quartz.kCGMouseEventClickState, c)
+            _post(ev_d)
+            time.sleep(0.008)
+            ev_u = Quartz.CGEventCreateMouseEvent(_SOURCE, up_t, pt, btn)
+            Quartz.CGEventSetIntegerValueField(ev_u, Quartz.kCGMouseEventClickState, c)
+            _post(ev_u)
+            if c < clicks:
+                time.sleep(0.015)
 
 
 def _mouse_drag(x1: float, y1: float, x2: float, y2: float) -> None:
-    _post(Quartz.CGEventCreateMouseEvent(_SOURCE, Quartz.kCGEventMouseMoved, (x1, y1), 0))
-    time.sleep(0.008)
-    _post(Quartz.CGEventCreateMouseEvent(_SOURCE, Quartz.kCGEventLeftMouseDown, (x1, y1), Quartz.kCGMouseButtonLeft))
-    steps = 8
-    for i in range(1, steps + 1):
-        t = i / steps
-        pt = (x1 + (x2 - x1) * t, y1 + (y2 - y1) * t)
-        _post(Quartz.CGEventCreateMouseEvent(_SOURCE, Quartz.kCGEventLeftMouseDragged, pt, Quartz.kCGMouseButtonLeft))
+    with _borrowed(x1, y1, press=True, to=(x2, y2)):
+        _post(Quartz.CGEventCreateMouseEvent(_SOURCE, Quartz.kCGEventMouseMoved, (x1, y1), 0))
         time.sleep(0.008)
-    _post(Quartz.CGEventCreateMouseEvent(_SOURCE, Quartz.kCGEventLeftMouseUp, (x2, y2), Quartz.kCGMouseButtonLeft))
+        _post(Quartz.CGEventCreateMouseEvent(_SOURCE, Quartz.kCGEventLeftMouseDown, (x1, y1), Quartz.kCGMouseButtonLeft))
+        steps = 8
+        for i in range(1, steps + 1):
+            t = i / steps
+            pt = (x1 + (x2 - x1) * t, y1 + (y2 - y1) * t)
+            _post(Quartz.CGEventCreateMouseEvent(_SOURCE, Quartz.kCGEventLeftMouseDragged, pt, Quartz.kCGMouseButtonLeft))
+            time.sleep(0.008)
+        _post(Quartz.CGEventCreateMouseEvent(_SOURCE, Quartz.kCGEventLeftMouseUp, (x2, y2), Quartz.kCGMouseButtonLeft))
 
 
 def _press_keys(keys: list[str] | str) -> None:
@@ -2007,7 +2042,7 @@ def exec_action(
         return False, f"right_click({px:.0f},{py:.0f})"
     if t == "move":
         px, py = to_pt(act["x"], act["y"])
-        _post(Quartz.CGEventCreateMouseEvent(_SOURCE, Quartz.kCGEventMouseMoved, (px, py), 0))
+        _hover(px, py)
         return False, f"move({px:.0f},{py:.0f})"
     if t == "drag":
         x1, y1 = to_pt(act["x"], act["y"])
@@ -2021,13 +2056,10 @@ def exec_action(
             # Default to the front window's center so the scroll never lands on some other window
             b = _front_bounds()
             px, py = (b[0] + b[2] / 2, b[1] + b[3] / 2) if b else to_pt(500, 500)
-        _post(Quartz.CGEventCreateMouseEvent(_SOURCE, Quartz.kCGEventMouseMoved, (px, py), 0))
-        time.sleep(0.015)
         dy = int(act.get("dy", -5))
         dx = int(act.get("dx", 0))
         # Pixel units: dy=-10 is roughly one window height down
-        ev = Quartz.CGEventCreateScrollWheelEvent(_SOURCE, Quartz.kCGScrollEventUnitPixel, 2, dy * 80, dx * 80)
-        _post(ev)
+        _wheel(px, py, dy * 80, dx * 80)
         return False, f"scroll({dx},{dy})"
     if t == "type":
         txt = str(act.get("text", ""))

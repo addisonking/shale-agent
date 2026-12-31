@@ -5,7 +5,7 @@ moves. The tools have the names and parameters of the computer use that came wit
 works here. No model of ours is asked anything, and nothing leaves the Mac except to the agent that called.
 
 What it can do through accessibility (press a button, set a value, select text) it does without taking the mouse or bringing the app to
-the front. Typing, keys, dragging and clicks on a spot need the app in front.
+the front. Typing, keys, dragging and clicks on a spot need the app in front. Either way pointer.py shows where.
 
 One JSON object per line over stdin and stdout, https://modelcontextprotocol.io. Written out instead of the SDK: that brings a web server
 and its cryptography along, for ten tools and three kinds of message.
@@ -41,6 +41,7 @@ from ApplicationServices import (
 
 import guard as guards
 import hands
+import pointer
 import sky
 from controls import _read
 
@@ -516,7 +517,17 @@ _STALE = (-25202, -25201)  # the element is gone, or never was one
 _SLOW = -25204  # it didn't answer in time. a button that opens a dialog does that, and it did press
 
 
+def _point(st: State, el: Element, press: bool = False) -> None:
+    """These don't take the mouse, but it's good to see where they happen. Not over a window that hides it."""
+    box = _box(el.node) if sky.LIVE else None
+    if box and box[2] > 0 and box[3] > 0:
+        at = box[0] + box[2] / 2, box[1] + box[3] / 2
+        if int(sky.top_window(*at).get("kCGWindowOwnerPID", 0)) == st.pid:
+            pointer.show(*at, press)
+
+
 def _perform(st: State, el: Element, raw: str) -> bool:
+    _point(st, el, press=True)
     err = AXUIElementPerformAction(el.node, raw)
     if err in _STALE:
         raise Refused("That element is gone. Call get_app_state again")
@@ -588,6 +599,7 @@ def set_value(app: str, element_index: str | int, value: str) -> str:
             new = None
         if new is None:
             raise Refused(f"That one holds a number, now {was}")
+    _point(st, el)
     err = AXUIElementSetAttributeValue(el.node, "AXValue", new)
     if err in _STALE:
         raise Refused("That element is gone. Call get_app_state again")
@@ -613,6 +625,7 @@ def select_text(app: str, element_index: str | int, text: str, prefix: str = "",
     units = lambda s: len(s.encode("utf-16-le")) // 2  # noqa: E731  what macOS counts in: an emoji is two
     begin, length = units(whole[:starts[0]]), units(text)
     spans = {"text": (begin, length), "cursor_before": (begin, 0), "cursor_after": (begin + length, 0)}
+    _point(st, el)
     AXUIElementSetAttributeValue(el.node, "AXFocused", True)
     if AXUIElementSetAttributeValue(el.node, "AXSelectedTextRange", AXValueCreate(kAXValueCFRangeType, spans[selection])) != 0:
         raise Refused("It doesn't let its text be selected this way. Double-click or drag instead")
@@ -641,9 +654,7 @@ def scroll(app: str, direction: str, element_index: str | int | None = None, x: 
         to_front(st)
         on_top(st, at)
     much = pages * 0.9 * (high if way[1] else wide)  # a little of the old page stays, to see where you are
-    sky._post(Quartz.CGEventCreateMouseEvent(sky._SOURCE, Quartz.kCGEventMouseMoved, at, 0))
-    time.sleep(0.015)
-    sky._post(Quartz.CGEventCreateScrollWheelEvent(sky._SOURCE, Quartz.kCGScrollEventUnitPixel, 2, int(way[1] * much), int(way[0] * much)))
+    sky._wheel(*at, int(way[1] * much), int(way[0] * much))
     return f"Scrolled {direction} {pages:g} page" + ("" if pages == 1 else "s")
 
 
@@ -811,6 +822,8 @@ def call(name: str, args: dict[str, Any]) -> dict[str, Any]:
     try:
         args = check(name, args)
         do = TOOLS[name][0]
+        if sky.LIVE:
+            pointer.stay()
         if name in LOOKS:
             got = do(**args)
         else:
@@ -864,7 +877,7 @@ def main() -> None:
     # stdout belongs to the protocol; whatever sky prints goes to stderr, which is the client's log
     out = os.fdopen(os.dup(1), "w", buffering=1)
     os.dup2(2, 1)
-    sky.LIVE = True
+    sky.LIVE, pointer.idle = True, pointer.IDLE
     for line in sys.stdin:
         if not line.strip():
             continue
