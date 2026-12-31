@@ -1,0 +1,15 @@
+<!doctype html><title>shop: cart empty</title>
+<style>body{font:16px system-ui;margin:30px;background:#fafafa}.p{display:inline-block;width:200px;margin:10px;padding:14px;background:#fff;border:1px solid #ddd;border-radius:8px;vertical-align:top}
+button{font:15px system-ui;padding:6px 12px;margin-top:8px}#cart{position:fixed;right:30px;top:30px;background:#fff;border:1px solid #ccc;padding:12px;width:240px}
+#co{display:none;margin-top:20px}#co input{display:block;margin:8px 0;font:15px system-ui;padding:5px;width:260px}#ban{position:fixed;bottom:0;left:0;right:0;background:#222;color:#fff;padding:22px;font-size:17px}</style>
+<h2>Gadget Shop</h2><div id="g"></div>
+<div id="cart"><b>Cart</b><ul id="cl"></ul><div id="tot">Total: $0</div><button onclick="if(cart.length){co.style.display='block'}">Checkout</button></div>
+<form id="co" onsubmit="event.preventDefault();document.title='order '+cart.map(c=>c.n+'x'+c.q).join(',')+'|ship='+this.nm.value+'|'+this.zip.value">
+<h3>Shipping</h3><input name="nm" placeholder="Full name"><input name="zip" placeholder="ZIP code"><button>Place order</button></form>
+<div id="ban">We use cookies to improve your experience. <button onclick="ban.style.display='none'">Accept all</button></div>
+<script>
+const P=[['USB-C Cable',9],['Wireless Mouse',25],['Keyboard',49],['Webcam',39],['Headphones',59],['Phone Stand',12],['Laptop Sleeve',22],['HDMI Adapter',15]];
+const cart=[];g.innerHTML=P.map(([n,p],i)=>`<div class=p><b>${n}</b><br>$${p}<br><button onclick="add(${i})">Add to cart</button></div>`).join('');
+function add(i){const[n,p]=P[i];const c=cart.find(c=>c.n==n);c?c.q++:cart.push({n,p,q:1});cl.innerHTML=cart.map(c=>`<li>${c.n} x${c.q}</li>`).join('');
+const t=cart.reduce((s,c)=>s+c.p*c.q,0);tot.textContent='Total: $'+t;document.title='shop: '+cart.map(c=>c.n+'x'+c.q).join(',')+' $'+t}
+</script>

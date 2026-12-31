@@ -1,0 +1,8 @@
+<!doctype html><title>drag test</title>
+<style>body{font:16px system-ui;margin:40px}#box{width:90px;height:90px;background:#e33;position:absolute;left:60px;top:220px;color:#fff;display:grid;place-items:center;cursor:grab}#zone{width:220px;height:220px;border:4px dashed #393;position:absolute;left:420px;top:160px;display:grid;place-items:center}</style>
+<h2>Drag the red box into the green zone</h2><div id="zone">DROP HERE</div><div id="box">BOX</div>
+<script>
+let d=null;box.onmousedown=e=>{d=[e.clientX-box.offsetLeft,e.clientY-box.offsetTop]};
+onmousemove=e=>{if(d){box.style.left=(e.clientX-d[0])+'px';box.style.top=(e.clientY-d[1])+'px'}};
+onmouseup=()=>{if(!d)return;d=null;const a=box.getBoundingClientRect(),b=zone.getBoundingClientRect();const cx=a.x+a.width/2,cy=a.y+a.height/2;document.title=(cx>b.x&&cx<b.right&&cy>b.y&&cy<b.bottom)?'dropped':'missed'};
+</script>

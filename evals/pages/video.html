@@ -1,0 +1,27 @@
+<!doctype html><meta charset=utf-8><title>video</title>
+<!-- a player like YouTube's: the video, k and the button all only turn it over, the button says what it will do, and a big icon
+     flashes by. ?paused=1 to start that way -->
+<style>
+body{margin:0;font-family:system-ui;background:#fff;color:#111}#v{position:relative;width:1000px;height:560px;margin:20px auto 10px;border-radius:12px;overflow:hidden;background:#234;cursor:pointer}
+#pic{position:absolute;inset:0;background:conic-gradient(from 0deg,#345,#8ab,#c96,#345);background-size:200% 200%}
+#pop{position:absolute;left:50%;top:45%;width:72px;height:72px;margin:-36px;border-radius:36px;background:#0009;color:#fff;font:30px/72px system-ui;text-align:center;opacity:0}
+#bar{position:absolute;left:0;right:0;bottom:0;height:52px;background:linear-gradient(#0000,#000b);color:#fff;display:flex;align-items:center;gap:16px;padding:0 16px;font-size:14px}
+#bar button{background:none;border:0;color:#fff;font-size:20px;width:36px;height:36px;padding:0}#line{position:absolute;left:12px;right:12px;bottom:52px;height:4px;background:#fff4}#line i{display:block;height:4px;background:#f03}
+h1,p{width:1000px;margin:6px auto}
+</style>
+<div id=v><div id=pic></div><div id=pop></div><div id=line><i></i></div><div id=bar><button id=b></button><button aria-label="Mute">🔊</button><span id=t></span></div></div>
+<h1>Building a cabin in one week</h1><p>1.2M views · 3 years ago</p><p>All the tools are listed below. Thanks for watching!</p>
+<script>
+let paused = !!new URLSearchParams(location.search).get('paused'), at = 24, n = 0
+const show = () => {
+  b.textContent = paused ? '▶' : '❚❚'; b.ariaLabel = (paused ? 'Play' : 'Pause') + ' keyboard shortcut k'
+  t.textContent = `0:${String(Math.floor(at)).padStart(2, '0')} / 10:24`; document.querySelector('#line i').style.width = at / 6.24 + '%'
+  pic.style.backgroundPosition = `${at * 3 % 100}% ${at * 5 % 100}%`
+  document.title = `video: ${paused ? 'paused' : 'playing'} turned=${n}`
+}
+const turn = () => { paused = !paused; n++; pop.textContent = paused ? '❚❚' : '▶'; pop.style.opacity = 1; setTimeout(() => pop.style.opacity = 0, 600); show() }
+v.onclick = turn; b.onclick = e => { e.stopPropagation(); turn() }
+document.querySelectorAll('#bar button')[1].onclick = e => e.stopPropagation()
+addEventListener('keydown', e => { if (e.key === 'k' || e.key === ' ' && document.activeElement !== b) { e.preventDefault(); turn() } })
+setInterval(() => { if (!paused) { at = (at + .25) % 60; show() } }, 250); show()
+</script>

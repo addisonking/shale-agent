@@ -1,0 +1,20 @@
+<!doctype html><title>tic-tac-toe: your move (X)</title>
+<style>body{font:18px system-ui;margin:40px;background:#f4f1ea}#b{display:grid;grid-template-columns:repeat(3,110px);gap:6px;background:#333;width:342px;padding:0}
+.c{width:110px;height:110px;background:#fff;font:64px system-ui;display:flex;align-items:center;justify-content:center;cursor:pointer}#s{margin:16px 0;font-weight:600}</style>
+<h2>Tic-tac-toe</h2><div id="s">You are X. Your move.</div><div id="b"></div>
+<script>
+// ?named: the cells are buttons with a name, like on some pages. ?dark: like Google's
+const q=new URLSearchParams(location.search);if(q.get('dark'))document.head.insertAdjacentHTML('beforeend','<style>body{background:#202124;color:#eee}#b{background:#4a9c8f}.c{background:#5bbcae}</style>')
+const B=Array(9).fill('');const L=[[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];let over=false,busy=false;
+const seed=+(new URLSearchParams(location.search).get('seed')||1);let r=seed;const rnd=()=>{r=(r*9301+49297)%233280;return r/233280};
+function win(p){return L.some(l=>l.every(i=>B[i]==p))}
+function draw(){b.innerHTML='';B.forEach((v,i)=>{const d=document.createElement(q.get('named')?'button':'div');d.className='c';if(q.get('named')){d.style.border=0;d.ariaLabel=v||'Empty'}d.textContent=v;d.style.color=v=='X'?'#c33':'#36c';d.onclick=()=>mv(i);b.append(d)})}
+function end(t){over=true;s.textContent=t;document.title='tic-tac-toe: '+t}
+function ai(){const e=B.map((v,i)=>v?-1:i).filter(i=>i>=0);
+ for(const p of['O','X'])for(const i of e){B[i]=p;const w=win(p);B[i]='';if(w)return i}
+ if(B[4]=='')return 4;return e[Math.floor(rnd()*e.length)]}
+function mv(i){if(over||busy||B[i])return;B[i]='X';draw();if(win('X'))return end('X wins');if(!B.includes(''))return end('draw');
+ busy=true;s.textContent="Computer's turn...";document.title="tic-tac-toe: computer's turn";
+ setTimeout(()=>{B[ai()]='O';draw();busy=false;if(win('O'))return end('O wins');if(!B.includes(''))return end('draw');s.textContent='Your move.';document.title='tic-tac-toe: your move (X)'},700)}
+draw();
+</script>

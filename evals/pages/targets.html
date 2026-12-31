@@ -1,0 +1,9 @@
+<!doctype html><title>targets</title>
+<style>body{font:16px system-ui;margin:0;height:100vh;background:#f4f4f4}button{position:absolute;padding:6px 10px;border:1px solid #888;border-radius:6px;background:#fff}</style>
+<body><h3 style="margin:12px">Target practice</h3>
+<script>
+const names=["Apple","Kiwi","Mango","Peach","Plum","Lime","Grape","Pear","Fig","Date","Lemon","Melon","Berry","Guava","Olive","Cherry"];
+let seed=7;const r=()=>(seed=(seed*16807)%2147483647)/2147483647;
+names.forEach(n=>{const b=document.createElement('button');b.textContent=n;b.style.left=(5+r()*85)+'%';b.style.top=(10+r()*80)+'%';
+b.onclick=()=>{document.title='clicked '+n};document.body.appendChild(b)});
+</script>

@@ -1,0 +1,19 @@
+<!doctype html><title>settings: theme=Light size=Medium notify=off</title>
+<style>body{font:16px system-ui;margin:40px}.row{margin:22px 0}.dd{position:relative;display:inline-block}.dd>button{font:16px system-ui;padding:6px 14px;min-width:160px;text-align:left}
+.opts{display:none;position:absolute;top:36px;left:0;background:#fff;border:1px solid #bbb;box-shadow:0 4px 12px #0002;z-index:2}.opts div{padding:8px 16px;cursor:pointer}.opts div:hover{background:#e8eefc}
+.tabs button{font:15px system-ui;padding:8px 18px;border:1px solid #ccc;background:#f4f4f4}.tabs button.on{background:#fff;border-bottom-color:#fff;font-weight:600}.pane{border:1px solid #ccc;padding:20px;margin-top:-1px;min-height:120px}
+.sw{display:inline-block;width:46px;height:26px;border-radius:13px;background:#ccc;position:relative;cursor:pointer;vertical-align:middle}.sw.on{background:#34c759}.sw i{position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:10px;background:#fff}.sw.on i{left:23px}</style>
+<h2>Preferences</h2>
+<div class="tabs"><button class="on" onclick="tab(0)">General</button><button onclick="tab(1)">Notifications</button><button onclick="tab(2)">About</button></div>
+<div class="pane" id="p0"><div class="row">Theme: <div class="dd"><button onclick="tg('t')">Light ▾</button><div class="opts" id="t"></div></div></div>
+<div class="row">Font size: <div class="dd"><button onclick="tg('s')">Medium ▾</button><div class="opts" id="s"></div></div></div></div>
+<div class="pane" id="p1" style="display:none"><div class="row">Email notifications <span class="sw" onclick="this.classList.toggle('on');st.notify=this.classList.contains('on')?'on':'off';up()"><i></i></span></div></div>
+<div class="pane" id="p2" style="display:none"><p>Version 4.2.1 (build 7781)</p></div>
+<script>
+const st={theme:'Light',size:'Medium',notify:'off'};
+function up(){document.title=`settings: theme=${st.theme} size=${st.size} notify=${st.notify}`}
+function tg(id){const o=document.getElementById(id);o.style.display=o.style.display=='block'?'none':'block'}
+function mk(id,key,vals){const o=document.getElementById(id);o.innerHTML=vals.map(v=>`<div>${v}</div>`).join('');o.querySelectorAll('div').forEach(d=>d.onclick=()=>{st[key]=d.textContent;o.previousElementSibling.textContent=d.textContent+' ▾';o.style.display='none';up()})}
+mk('t','theme',['Light','Dark','System','High contrast']);mk('s','size',['Small','Medium','Large','Extra large']);
+function tab(i){document.querySelectorAll('.pane').forEach((p,j)=>p.style.display=j==i?'block':'none');document.querySelectorAll('.tabs button').forEach((b,j)=>b.className=j==i?'on':'')}
+</script>

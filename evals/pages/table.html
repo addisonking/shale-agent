@@ -1,0 +1,8 @@
+<!doctype html><title>orders table</title>
+<style>body{font:14px system-ui;margin:30px}table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:6px 12px}th{background:#eee}</style>
+<h2>Orders</h2><table id="t"><tr><th>Order</th><th>Customer</th><th>City</th><th>Amount</th><th>Status</th></tr></table>
+<script>
+const C=['Ava','Ben','Chloe','Dev','Eli','Fay','Gus','Hana','Ivan','Jade','Kai','Luz','Mia','Noah','Omar','Pia','Quin','Rosa','Sid','Tara','Uma','Vic','Wes','Xia','Yuri','Zoe'];
+const Y=['Austin','Boston','Denver','Miami','Seattle','Chicago'];const S=['shipped','pending','refunded'];
+let h='';C.forEach((c,i)=>{const a=((i*37+11)%90)*10+45;h+=`<tr><td>#${1000+i}</td><td>${c}</td><td>${Y[i%6]}</td><td>$${a}</td><td>${S[(i*7)%3]}</td></tr>`});t.innerHTML+=h;
+</script>

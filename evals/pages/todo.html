@@ -1,0 +1,8 @@
+<!doctype html><title>todos: </title>
+<style>body{font:16px system-ui;margin:40px}li{margin:8px 0}input{font:16px system-ui;padding:6px}</style>
+<h2>Todo list</h2><input id="n" placeholder="New todo, press Enter"><ul id="l"></ul>
+<script>
+const items=[];const draw=()=>{l.innerHTML='';items.forEach((it,i)=>{const li=document.createElement('li');const c=document.createElement('input');c.type='checkbox';c.checked=it.d;c.onchange=()=>{it.d=c.checked;draw()};li.append(c,' '+it.t);l.append(li)});document.title='todos: '+items.map(i=>i.t+(i.d?'(done)':'')).join(',')};
+new URLSearchParams(location.search).get('items')?.split(',').forEach(t=>items.push({t,d:false}));if(items.length)draw();
+n.onkeydown=e=>{if(e.key==='Enter'&&n.value.trim()){items.push({t:n.value.trim(),d:false});n.value='';draw()}};
+</script>

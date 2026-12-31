@@ -1,0 +1,16 @@
+<!doctype html><title>inbox</title>
+<style>body{font:15px system-ui;margin:0;display:flex;height:100vh}#l{width:380px;border-right:1px solid #ddd;overflow:auto}.m{padding:12px 16px;border-bottom:1px solid #eee;cursor:pointer}.m:hover{background:#f3f6ff}
+.m b{display:block}#v{flex:1;padding:24px}textarea{width:90%;height:120px;font:15px system-ui}button{font:15px system-ui;padding:6px 14px}</style>
+<div id="l"></div><div id="v"><p style="color:#888">Select a message</p></div>
+<script>
+const M=[['Priya Shah','Quarterly report draft','Hi, the Q3 draft is attached. Can you review section 2 by Friday?'],
+['GitHub','[repo] New issue opened','Issue #482: crash on startup when config is missing.'],
+['Marco Rossi','Lunch on Thursday?','Hey! Want to grab lunch Thursday at 12:30 near the office? Let me know.'],
+['Bank Alerts','Your statement is ready','Your December statement is now available.'],
+['Lena Park','Flight confirmation code','Your booking code is QX7-PLM. Departure 08:15 from gate B12.'],
+['Newsletter','This week in design','Ten typography trends you should know.'],
+['Sam Lee','Re: Project kickoff','Sounds good, I will set up the repo tonight.']];
+l.innerHTML=M.map((m,i)=>`<div class=m onclick="openM(${i})"><b>${m[0]}</b>${m[1]}</div>`).join('');
+function openM(i){const m=M[i];document.title='reading: '+m[1];v.innerHTML=`<h2>${m[1]}</h2><p><b>${m[0]}</b></p><p>${m[2]}</p><hr><button onclick="rp.style.display='block'">Reply</button>
+<div id=rp style="display:none;margin-top:12px"><textarea id=tx></textarea><br><button onclick="document.title='sent reply to ${m[0]}: '+tx.value.trim()">Send</button></div>`}
+</script>

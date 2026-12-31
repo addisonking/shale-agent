@@ -1,0 +1,35 @@
+<!doctype html><title>desk</title>
+<style>body{margin:0;background:#33507a;font:14px system-ui;overflow:hidden}#bar{background:#fffc;height:26px;padding:4px 12px;font-weight:600}
+.w{position:absolute;left:60px;top:60px;width:1000px;height:640px;background:#fff;border-radius:12px;box-shadow:0 12px 40px #0008;overflow:hidden}
+.w.back{left:150px;top:110px;opacity:.97}.t{background:#eee;height:38px;display:flex;align-items:center;gap:8px;padding:0 14px}.t i{width:13px;height:13px;border-radius:9px;background:#ff5f57}.t i+i{background:#febc2e}.t i+i+i{background:#28c840}
+.s{float:left;width:210px;height:602px;background:#24242a;color:#ddd;padding:8px;box-sizing:border-box}.s div{padding:6px 8px;border-radius:6px;margin:3px 0}.s .on{background:#555}
+.b{margin-left:210px;height:602px;background:#111;color:#eee;padding:20px;box-sizing:border-box}button{font:20px system-ui;padding:8px 18px}textarea{width:90%;height:90px;font:15px system-ui}</style>
+<div id=bar></div><div id=d></div>
+<script>
+// a pretend mac: apps with windows, a browser with tabs, one site that is also an app. the title says what became of it
+const Q=new URLSearchParams(location.search)
+// ?d= any desktop: {order, apps: {name: [{t, play?} | {on, tabs: [{t, h, play?}]}]}}. the default is the one that went wrong for real
+const D=JSON.parse(Q.get('d')||'null')||{order:['T3 Code (Nightly)','Yab','Safari'],apps:{'T3 Code (Nightly)':[{t:'shale / Second button',chat:1}],
+ Yab:[{on:2,tabs:[{t:'Inbox',h:'mail.google.com'},{t:'Your Media | Plex',h:'app.plex.tv'},{t:"Bob's Burgers - S15 · E5",h:'app.plex.tv',play:1}]}],Safari:Q.get('safari')?[{on:0,tabs:[{t:'Start Page',h:''}]}]:[]}}
+const A=D.apps,BROWSERS=['Yab','Safari','Google Chrome','Firefox'];let order=D.order,playing='',sent='',typed='',started=[]
+if(Q.get('front'))order=[Q.get('front'),...order.filter(a=>a!=Q.get('front'))]
+const page=w=>w.tabs?w.tabs[w.on]:w
+const front=()=>order[0], shown=()=>order.filter(a=>A[a]?.length)
+const list=()=>shown().map(a=>{const p=page(A[a][0]);return a+' "'+p.t+'"'+(p.h?' on '+p.h:'')}).join('; ')
+function openApp(n){const k=n.toLowerCase(),a=Object.keys(A).find(x=>x.toLowerCase().startsWith(k))||n;if(!A[a]){A[a]=[];started.push(a)}if(!A[a].length)A[a]=[BROWSERS.includes(a)?{tabs:[{t:'Start Page',h:''}],on:0}:{t:a}];order=[a,...order.filter(x=>x!=a)];draw();return 'opened '+a}
+function openUrl(u,b){const a=openApp(b||Object.keys(A).find(x=>BROWSERS.includes(x))||'Safari').slice(7),w=A[a][0];w.tabs.push({t:u,h:u.split('/')[2]||''});w.on=w.tabs.length-1;draw();return 'opened '+u+' in '+a}
+function closeFront(){const a=front(),w=A[a]?.[0];if(!w)return;if(w.tabs&&w.tabs.length>1){w.tabs.splice(w.on,1);w.on=Math.min(w.on,w.tabs.length-1)}else A[a].shift();draw()}
+function closeWin(){A[front()].shift();draw()}
+const running=n=>Object.keys(A).find(x=>x.toLowerCase().startsWith(n.toLowerCase()))
+function quitApp(n){const a=running(n);if(!a)return n+' is not running';order=[a,...order.filter(x=>x!=a)];quit();return 'quit '+a}
+function closeApp(n){const a=n?running(n):front();if(!a)return n+' is not running';if(!A[a].length)return a+' has no open window';A[a].shift();if(!A[a].length)order=[...order.filter(x=>x!=a),a];draw();return 'closed '+a+' window'}
+function quit(){const a=front();delete A[a];order=order.filter(x=>x!=a);draw()}
+function pick(i){A[front()][0].on=i;draw()}
+function toggle(t){playing=playing==t?'':t;draw()}
+function body(a,w){const p=page(w),side=w.tabs?`<div class=s>${w.tabs.map((x,i)=>`<div class="${i==w.on?'on':''}" onclick="pick(${i})">${x.t}</div>`).join('')}</div>`:''
+ return `${side}<div class=b ${side?'':'style="margin:0"'}><h2>${p.t}</h2>${p.play?`<button onclick="toggle('${p.t.replace(/'/g,"\\'")}')">${playing==p.t?'❚❚ Pause':'▶ Play'}</button>`:''}${p.chat?`<p>${sent?'You: '+sent:'Fixed and installed.'}</p><textarea id=m placeholder="Ask anything" oninput="typed=this.value">${typed}</textarea>`:''}</div>`}
+function draw(){bar.textContent=' '+front();const s=shown().slice(0,2).reverse();d.innerHTML=s.map(a=>`<div class="w ${a!=shown()[0]?'back':''}"><div class=t><i ${a==shown()[0]?'class=close onclick="closeWin()"':''}></i><i></i><i></i><b>${page(A[a][0]).t}</b></div>${body(a,A[a][0])}</div>`).join('')
+ document.title=`desk: front=${front()} playing=${playing} started=${started} | ${Object.keys(A).map(a=>a+'='+A[a].map(w=>w.tabs?w.tabs.map(x=>x.t).join('+'):w.t)).join(' | ')} | sent=${sent}`}
+addEventListener('keydown',e=>{if(e.metaKey&&e.key=='w')closeFront();else if(e.metaKey&&e.key=='q')quit();else if(e.key=='Enter'&&e.target.id=='m'){e.preventDefault();sent=typed;typed='';draw()}else if(e.key==' '&&e.target==document.body&&A[front()]?.[0]&&page(A[front()][0]).play)toggle(page(A[front()][0]).t)})
+draw()
+</script>

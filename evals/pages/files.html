@@ -1,0 +1,11 @@
+<!doctype html><title>files: all there</title>
+<style>body{font:13px system-ui;margin:0}#h{background:#eee;padding:12px 16px;font-weight:600}.r{display:grid;grid-template-columns:360px 190px 110px 1fr;padding:3px 16px;height:20px;align-items:center}.r:nth-child(odd){background:#f6f6f7}.r.on{background:#0a60ff;color:#fff}</style>
+<div id=h>Downloads</div><div id=l></div>
+<script>
+// like Finder: cmd+delete trashes what's selected and highlights the next file, which looks a lot like nothing happened
+let F=['IMG_2863.JPG','IMG_2857.JPG','IMG_2856.JPG','IMG_2846.MOV','meeting notes.pdf','budget.xlsx'],on=new URLSearchParams(location.search).get('on')||'',gone=[];
+function draw(){l.innerHTML=F.map(f=>`<div class="r${f==on?' on':''}" data-f="${f}"><span>${f}</span><span>Yesterday at 12:1${f.length%9} AM</span><span>2.${f.length%9} MB</span><span>${f.split('.').pop()} file</span></div>`).join('');document.title='files: '+(gone.length?'TRASHED '+gone.join(','):'all there')}
+l.onclick=e=>{on=e.target.closest('.r')?.dataset.f||'';draw()}
+addEventListener('keydown',e=>{if(e.key=='Backspace'&&e.metaKey&&on){const i=F.indexOf(on);gone.push(on);F.splice(i,1);on=F[i]||'';draw()}})
+draw()
+</script>

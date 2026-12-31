@@ -1,0 +1,8 @@
+<!doctype html><title>sheet</title>
+<style>body{font:16px system-ui;margin:40px}td,th{border:1px solid #999;padding:0}th{background:#eee;padding:4px 10px}input{border:0;font:16px system-ui;width:110px;padding:6px}</style>
+<h2>Budget sheet</h2><table><tr><th></th><th>Item</th><th>Cost</th></tr>
+<tr><th>1</th><td><input id="a1"></td><td><input id="b1"></td></tr>
+<tr><th>2</th><td><input id="a2"></td><td><input id="b2"></td></tr>
+<tr><th>3</th><td><input id="a3"></td><td><input id="b3"></td></tr></table>
+<p>Total: <span id="t">0</span></p>
+<script>document.oninput=()=>{const v=['a1','b1','a2','b2','a3','b3'].map(i=>document.getElementById(i).value);t.textContent=[v[1],v[3],v[5]].reduce((s,x)=>s+(+x||0),0);document.title='sheet '+v.join('|')+' total='+t.textContent}</script>

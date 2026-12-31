@@ -1,0 +1,4 @@
+#!/bin/sh
+# secondary Shale profiles can point HOME elsewhere, so resolve the real home
+export HOME="$(dscl . -read "/Users/$(id -un)" NFSHomeDirectory | cut -d' ' -f2-)"
+cd "$(dirname "$0")" && exec .venv/bin/python agent.py

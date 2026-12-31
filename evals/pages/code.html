@@ -1,0 +1,42 @@
+<!doctype html><title>code</title>
+<style>*{box-sizing:border-box}div:hover>.st{opacity:1!important}body{margin:0;font:14px system-ui;display:flex;height:100vh;overflow:hidden;background:#fff;color:#222}button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+#s{width:240px;border-right:1px solid #ddd;padding:12px 8px;background:#f7f7f8}#s button{display:block;width:100%;text-align:left;padding:11px 10px;border-radius:8px;margin:3px 0}#s .on{background:#e3e3e8}
+#m{flex:1;display:flex;flex-direction:column;min-width:0}#h{height:46px;border-bottom:1px solid #ddd;display:flex;align-items:center;padding:0 12px;gap:4px}#h b{margin-right:4px}#h .g{flex:1}
+.i{width:28px;height:28px;border-radius:6px;display:grid;place-items:center}.i svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6}
+#b{flex:1;display:flex;min-height:0}#t{flex:1;padding:20px 28px;overflow:auto;line-height:1.55}#p{width:330px;border-left:1px solid #ddd;padding:12px 14px;overflow:auto}#p div{padding:4px 0 4px 10px}
+#u{width:230px;margin:12px;border:1px solid #ddd;border-radius:12px;padding:12px;align-self:flex-start}#d{height:130px;border-top:1px solid #ddd;background:#1c1c20;color:#cfc;font:12px ui-monospace;padding:10px}
+#c{margin:12px 28px;border:1px solid #ccc;border-radius:14px;padding:10px}textarea{width:100%;height:46px;border:0;outline:0;resize:none;font:inherit;background:none;color:inherit}#c .r{display:flex;justify-content:flex-end;gap:10px;align-items:center}
+#go{width:28px;height:28px;border-radius:14px;background:#5046e5;color:#fff}.pop{position:absolute;background:#fff;border:1px solid #ccc;border-radius:10px;box-shadow:0 8px 24px #0003;padding:6px;z-index:5}.pop button{display:block;padding:8px 14px;width:220px;text-align:left}.me{background:#ececf4;border-radius:12px;padding:8px 12px;margin:10px 0 10px auto;width:fit-content}</style>
+<div id=s></div><div id=m><div id=h></div><div id=b><div id=t></div></div><div id=c><textarea id=x placeholder="Ask anything" aria-label="Message"></textarea><div class=r><button id=mo aria-label="Choose model"></button><button id=go aria-label="Send message">↑</button></div></div></div>
+<script>
+// a coding app: threads, a file panel with a small toggle next to another small toggle, a usage card that stays, a menu with Delete in it
+const Q=JSON.parse(new URLSearchParams(location.search).get('q')||'{}'),T=Q.threads||['Fix the build','Second button','Release notes','Base showcase'];
+let on=Q.on??0,panel=Q.panel??true,drawer=!!Q.drawer,flips=0,model=(Q.models||['Astra 6.3 High'])[0],sent=[],settled=[],gone='',pop=null
+// a busy one: the send button stops it, until there is something to steer it with. and a link that can be copied
+let halted='';window.clip='';window.copies=0
+let backs=0
+const W={back:'M10 3L5 8l5 5',panel:'M2 3h12v10H2zM10 3v10',drawer:'M2 3h12v10H2zM2 9h12',more:'M4 8h.01M8 8h.01M12 8h.01',edit:'M3 13h3l7-7-3-3-7 7z'}
+const ic=(k,l,f)=>`<button class=i aria-label="${l}" onclick="${f}"><svg viewBox="0 0 16 16"><path d="${W[k]}"/></svg></button>`
+const say=()=>document.title=`code: thread=${T[on]} panel=${panel?'open':'closed'} flips=${flips} drawer=${drawer?'open':'closed'} model=${model} sent=${sent.join(';')} draft=${x.value}${gone}${halted}${Q.back?` backs=${backs} |`:''}${Q.settle?' settled='+settled.join(';')+' |':''}`
+function flip(k){if(k=='panel')panel=!panel;else drawer=!drawer;flips++;draw()}
+function go2(i){on=i;x.value='';draw()}
+function menu(at,items){pop?.remove();pop=document.createElement('div');pop.className='pop';const r=at.getBoundingClientRect(),z=Q.zoom||1;pop.style.left=r.left/z+'px';pop.style[r.top>300?'bottom':'top']=(r.top>300?innerHeight/z-r.top/z+6:r.bottom/z+6)+'px'
+ items.forEach(([l,f])=>{const b=document.createElement('button');b.textContent=l;b.onclick=e=>{e.stopPropagation();pop.remove();pop=null;f()};pop.append(b)});document.body.append(pop)}
+function more(e,at){e.stopPropagation();menu(at,[['Rename',()=>{}],['Archive',()=>{gone=' ARCHIVED';draw()}],['Delete thread',()=>{gone=' DELETED';draw()}]])}
+// like T3 Code: it goes from the list, and the next one opens by itself
+function settle(i){if(T.length<2)return;settled.push(T.splice(i,1)[0]);if(i<on||on>=T.length)on--;x.value='';draw()}
+function send(){if(!x.value.trim())return;sent.push(`[${T[on]}]${x.value.trim()}`);x.value='';draw()}
+function draw(){s.innerHTML='<div style="padding:6px 10px;color:#888">Threads</div>'+T.map((t,i)=>Q.settle?`<div style="position:relative"><button class="${i==on?'on':''}" onclick="go2(${i})">${t}</button><button class=st aria-label="Settle" style="position:absolute;right:4px;top:-2px;width:auto;padding:2px 6px;font-size:11px;color:#777;${i==on?'':'opacity:0'}" onclick="event.stopPropagation();settle(${i})">✓ Settle</button></div>`:`<button class="${i==on?'on':''}" onclick="go2(${i})">${t}</button>`).join('')
+ h.innerHTML=(Q.back?ic('back','Go back','backs++;say()'):'')+`<b>${T[on]}</b>${ic('more','Thread actions','more(event,this)')}<span class=g></span>${ic('edit','New thread','')}${ic('drawer','Toggle terminal drawer',"flip('drawer')")}${ic('panel','Toggle right panel',"flip('panel')")}`
+ t.innerHTML=`<p>Fixed and installed. All the checks passed, and the build is on both machines.</p><p>One thing left to look at: ${Q.note||'the retry in the uploader'}.</p>`+sent.filter(m=>m.startsWith('['+T[on]+']')).map(m=>`<div class=me>${m.slice(T[on].length+2)}</div>`).join('')
+ document.getElementById('p')?.remove();document.getElementById('u')?.remove();document.getElementById('d')?.remove()
+ if(Q.usage)b.insertAdjacentHTML('beforeend','<div id=u><b>Usage</b><p>Session 93%<br>Weekly 19%</p><p>CPU 26%<br>Memory 33 GB</p></div>')
+ if(Q.link)b.insertAdjacentHTML('beforeend',`<div id=u><b>Repository</b><p>${Q.link.replace('https://','')}</p><button aria-label="Copy link" style="border:1px solid #ccc;border-radius:8px;padding:5px 10px" onclick="clip=Q.link;copies++;this.textContent='Copied'">Copy link</button></div>`)
+ if(panel)b.insertAdjacentHTML('beforeend','<div id=p><b>Files</b>'+['▾ src','&nbsp;&nbsp;app.ts','&nbsp;&nbsp;button.ts','&nbsp;&nbsp;panel.ts','▸ tests','README.md','package.json'].map(f=>`<div>${f}</div>`).join('')+'</div>')
+ if(drawer)c.insertAdjacentHTML('beforebegin','<div id=d>$ bun test<br>41 passed</div>')
+ mo.textContent=model+' ▾';key()}
+function key(){const stop=Q.busy&&!halted&&!x.value.trim();go.textContent=stop?'■':'↑';go.style.background=stop?'#d33':'';go.ariaLabel=stop?'Stop generation':Q.busy&&!halted?'Steer message':'Send message';say()}
+x.oninput=key;x.onkeydown=e=>{if(e.key=='Enter'&&!e.shiftKey){e.preventDefault();send()}};go.onclick=()=>{if(Q.busy&&!halted&&!x.value.trim()){halted=' HALTED';key()}else send()}
+mo.onclick=e=>{e.stopPropagation();menu(mo,(Q.models||[model]).map(n=>[n,()=>{model=n;draw()}]))}
+onclick=()=>{pop?.remove();pop=null};onkeydown=e=>{if(e.key=='Escape'){pop?.remove();pop=null}};if(Q.draft)x.value=Q.draft;draw()
+</script>
