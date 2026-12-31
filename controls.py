@@ -119,6 +119,61 @@ def on_screen(pid: int, wanted, label_at) -> list[Control]:
     return out
 
 
+_FLIP = re.compile(r"^(?:(?:turn|switch|flip)\s+(?:back\s+)?(?P<a>on|off)\s+(?P<x>.+)|(?:turn|switch|flip)\s+(?P<y>.+?)\s+(?:back\s+)?(?P<b>on|off)|(?P<c>enable|disable)\s+(?P<z>.+))$", re.I)
+
+
+def flip_asked(goal: str) -> tuple[str, bool] | None:
+    """(what, on or off) when that's all they want."""
+    goal = re.sub(r",?\s*please$", "", goal.strip().strip(".!?"), flags=re.I).strip()
+    m = _FLIP.match(goal)
+    if not m or _MORE.search(goal) or "," in goal:
+        return None
+    name = _switch_name(m["x"] or m["y"] or m["z"])
+    return (name, (m["a"] or m["b"] or m["c"]).lower() in ("on", "enable")) if name and name not in ("it", "that", "this", "them", "these", "those") else None
+
+
+def _switch_name(text: str) -> str:
+    return re.sub(r"(?<=.) (?:toggle|switch|setting|option|checkbox)$", "", called(text))
+
+
+def switch(pid: int, name: str) -> bool | None:
+    """Is the switch that's called that on, in the front window? None if there isn't exactly one, or it can't be told. System Settings has
+    no name on any: that's the text in front of it."""
+    if not LIVE or pid <= 0:
+        return None
+    end, switches, texts = time.monotonic() + PATIENCE, [], []
+    try:
+        app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.1)
+        window = _read(app, ("AXFocusedWindow",))[0]
+        todo = deque([window] if window is not None else [])
+        while todo:
+            if time.monotonic() > end:
+                return None
+            role, sub, title, says, value, at, size, children = _read(todo.popleft(), ("AXRole", "AXSubrole", "AXTitle", "AXDescription", "AXValue", "AXPosition", "AXSize", "AXChildren"))
+            flips = role == "AXCheckBox" or sub == "AXSwitch"  # AppKit's own is a button, going by its role
+            if (flips or role == "AXStaticText") and at is not None and size is not None:
+                p, s = AXValueGetValue(at, kAXValueCGPointType, None)[1], AXValueGetValue(size, kAXValueCGSizeType, None)[1]
+                box = p.x, p.y, s.width, s.height
+                if flips:
+                    switches.append(([str(n) for n in (title, says) if n], value, box))
+                else:
+                    texts.append((str(value or title or ""), box))
+            elif role not in _LEAVES:
+                todo.extend(children or [])
+    except Exception:
+        return None
+    return _state(name, switches, texts)
+
+
+def _state(name: str, switches: list, texts: list) -> bool | None:
+    def names(own: list[str], box: tuple[float, float, float, float]) -> list[str]:
+        x, y, _, high = box
+        return own or [t for t, (tx, ty, _, th) in texts if tx < x and ty < y + high + 4 and y < ty + th + 4]
+    hits = [value for own, value, box in switches if name in map(_switch_name, names(own, box))]
+    return bool(hits[0]) if len(hits) == 1 and hits[0] in (0, 1) else None
+
+
 class Icon(NamedTuple):
     """One in the menu bar, on the right. Its name is on none of them, and they all look alike to a model: the battery for the Wi-Fi,
     five clicks in a row (Dec 31 2026)."""

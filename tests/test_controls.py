@@ -205,3 +205,31 @@ def test_in_the_window_first(monkeypatch):
     monkeypatch.setattr(controls, "on_screen", lambda pid, wanted, label_at: [C("Battery", 300, 300)])
     assert sky.named_control("click the battery icon", "", (1000, 1000, 0, 0))[0]["y"] == 300
     assert sky.named_control("click the battery icon in the menu bar", "", (1800, 1000, 0, 0))[0]["y"] == 20
+
+
+@pytest.mark.parametrize("said, what", [("Turn on sync.", ("sync", True)), ("turn sync back on", ("sync", True)), ("Enable the sync toggle", ("sync", True)), ("switch off my location, please", ("location", False)),
+                                        ("turn off Wi-Fi", ("wi fi", False)), ("turn it off", None), ("turn on sync and quit", None), ("toggle sync", None), ("turn left", None), ("turn the volume down", None)])
+def test_which_switch_and_which_way(said, what):
+    assert controls.flip_asked(said) == what
+
+
+def test_a_switch_goes_by_its_name_or_the_text_in_front_of_it():
+    """System Settings doesn't name them."""
+    switches = [([], 1, (1000, 300, 40, 20)), ([], 0, (1000, 340, 40, 20)), (["Sync"], 1, (300, 100, 40, 20)), (["Show sounds"], 2, (300, 130, 40, 20))]
+    texts = [("True Tone", (600, 300, 80, 16)), ("Night Shift", (600, 341, 80, 16)), ("Night Shift", (1100, 300, 80, 16))]
+    states = {name: controls._state(name, switches, texts) for name in ("true tone", "night shift", "sync", "show sounds", "bluetooth")}
+    assert states == {"true tone": True, "night shift": False, "sync": True, "show sounds": None, "bluetooth": None}
+    assert controls._state("sync", switches * 2, texts) is None, "two of them: no telling which"
+
+
+@pytest.mark.parametrize("role, sub", [("AXCheckBox", "AXSwitch"), ("AXCheckBox", None), ("AXButton", "AXSwitch")])
+def test_it_knows_a_switch_when_it_sees_one(monkeypatch, role, sub):
+    """In System Settings it's a checkbox, in an AppKit app a button (test Mac, Dec 31 2026)."""
+    tree = {"app": ["window"], "window": ["AXWindow", None, "Notes", None, None, None, None, ["send", "sync"]], "send": ["AXButton", None, "Send", None, 1, "at", "size", None],
+            "sync": [role, sub, None, "Sync", 1, "at", "size", None]}
+    monkeypatch.setattr(controls, "LIVE", True)
+    monkeypatch.setattr(controls, "AXUIElementCreateApplication", lambda pid: "app")
+    monkeypatch.setattr(controls, "AXUIElementSetMessagingTimeout", lambda *a: None)
+    monkeypatch.setattr(controls, "_read", lambda node, keys: tree[node])
+    monkeypatch.setattr(controls, "AXValueGetValue", lambda v, *a: (True, type("V", (), dict(x=10, y=10, width=40, height=20))))
+    assert controls.switch(7, "sync") is True and controls.switch(7, "send") is None

@@ -317,6 +317,8 @@ class Mac:
         if not a["windows"]:
             return out
         out.append(Item("red", "", "AXCloseButton", 14, 42, 14, 14, self.close_window))
+        out += [Item(f"switch:{n}", "", "AXSwitch", 300, 200 + 50 * i, 60, 30, lambda n=n: (a["switches"].update({n: not a["switches"][n]}), self.did("switch", n, self.front)), str(on))
+                for i, (n, on) in enumerate(a.get("switches", {}).items())]
         if kind in (CHAT, BROWSER):
             out.append(Item("back", "Back" if kind == BROWSER else "Go back", "AXButton", 196, 44 if kind == CHAT else 4, 26, 22, lambda: self.did("back", self.front)))
         if a.get("trail"):  # what's asked for is a few pages further
@@ -666,6 +668,8 @@ def install(sky, button, mac: Mac, clock: Clock, mind, hands_lag) -> None:
     if hasattr(sky, "controls"):
         sky.controls.on_screen = lambda pid, wanted, label_at: [sky.controls.Control(i.label, i.x + i.w / 2, i.y + i.h / 2) for i in mac.items() if i.label and wanted(i.label)
                                                                 and i.role in ("AXButton", "AXLink", "AXMenuButton", "AXPopUpButton", "AXToggle") and mac.hit(i.x + i.w / 2, i.y + i.h / 2).name == i.name]
+        if hasattr(sky.controls, "switch"):  # not every app says what its switches are called
+            sky.controls.switch = lambda pid, name: next((on for n, on in mac.app.get("switches", {}).items() if sky.controls.called(n) == name), None) if getattr(mac, "names_switches", True) else None
         if hasattr(sky.controls, "icon"):
             sky.controls.icons = bar if getattr(mac, "bar_by_name", True) else list
     if player := getattr(sky, "player", None):
