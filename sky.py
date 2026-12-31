@@ -1532,7 +1532,7 @@ def _post(ev, flags=0) -> None:
 
 @contextmanager
 def _borrowed(x: float, y: float, back: float | None = pointer.BACK, press: bool = False, to: tuple[float, float] | None = None) -> Iterator[None]:
-    """The user's mouse is ours for one move at x, y, or from there `to` somewhere. The agent's own pointer goes along."""
+    """The user's mouse is ours for one move at x, y, or from there `to` somewhere. The agent's own pointer is there already."""
     if not LIVE:  # evals and tests
         yield
         return
@@ -1540,14 +1540,22 @@ def _borrowed(x: float, y: float, back: float | None = pointer.BACK, press: bool
     pointer.show(x, y, press)
     try:
         yield
-        if to:
-            pointer.show(*to)
     finally:
         pointer.give_back(*(to or (x, y)), back)
 
 
+def _there(x: float, y: float, given_up=lambda: False) -> bool:
+    """The agent's pointer first, then the mouse: what happens, happens where it is. False if they said stop meanwhile."""
+    if not LIVE:
+        return True
+    pointer.reach(x, y, lambda: STOP_EVENT.is_set() or given_up())
+    return not STOP_EVENT.is_set()
+
+
 def _hover(x: float, y: float) -> None:
     """Stays there until the next move: what shows up under a mouse goes when it leaves."""
+    if not _there(x, y):
+        return
     with _borrowed(x, y, back=None):
         _post(Quartz.CGEventCreateMouseEvent(_SOURCE, Quartz.kCGEventMouseMoved, (x, y), 0))
 
@@ -1561,6 +1569,8 @@ def _wheel(x: float, y: float, dy: int, dx: int) -> None:
 
 
 def _mouse_click(x: float, y: float, button: str = "left", clicks: int = 1) -> None:
+    if not _there(x, y):
+        return
     with _borrowed(x, y, pointer.BACK_RIGHT if button == "right" else pointer.BACK, press=True):
         pt = (x, y)
         _post(Quartz.CGEventCreateMouseEvent(_SOURCE, Quartz.kCGEventMouseMoved, pt, 0))
@@ -1583,16 +1593,21 @@ def _mouse_click(x: float, y: float, button: str = "left", clicks: int = 1) -> N
 
 
 def _mouse_drag(x1: float, y1: float, x2: float, y2: float) -> None:
+    if not _there(x1, y1):
+        return
     with _borrowed(x1, y1, press=True, to=(x2, y2)):
         _post(Quartz.CGEventCreateMouseEvent(_SOURCE, Quartz.kCGEventMouseMoved, (x1, y1), 0))
         time.sleep(0.008)
         _post(Quartz.CGEventCreateMouseEvent(_SOURCE, Quartz.kCGEventLeftMouseDown, (x1, y1), Quartz.kCGMouseButtonLeft))
+        move = pointer.show(x2, y2) if LIVE else 0
         steps = 8
         for i in range(1, steps + 1):
             t = i / steps
             pt = (x1 + (x2 - x1) * t, y1 + (y2 - y1) * t)
             _post(Quartz.CGEventCreateMouseEvent(_SOURCE, Quartz.kCGEventLeftMouseDragged, pt, Quartz.kCGMouseButtonLeft))
             time.sleep(0.008)
+        if LIVE:
+            pointer.lands(move)  # and let go when it's there
         _post(Quartz.CGEventCreateMouseEvent(_SOURCE, Quartz.kCGEventLeftMouseUp, (x2, y2), Quartz.kCGMouseButtonLeft))
 
 
@@ -4485,6 +4500,8 @@ def run_task(
                     aborted_by_steer = True
                     voice_monitor.steer.set()
                     break
+            if at in ("click", "double_click", "right_click", "triple_click", "move", "drag") and (start := aimed(act, "click")):
+                _there(*start, lambda: bool(steer_event and steer_event.is_set()))
             if at_front and (moved := front_moved(aimed_app)):  # again, it may have waited for the rest of the sentence
                 notes.append(f"skipped {at}: {moved}. Look again")
                 _log(event="front_moved", turn=turn, action=act, why=moved)
