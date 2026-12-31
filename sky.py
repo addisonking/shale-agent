@@ -2931,6 +2931,10 @@ def moving(capturer, at: tuple[float, float] = (500, 420), apart: float = 0.4) -
     return click_changed(first, capturer.capture()[0], *at, r=300)
 
 
+def ctx_app_is(ctx: str, app: str) -> bool:
+    return ctx.startswith("App: ") and ctx[5:].split(" | ")[0] == app
+
+
 def in_circles(recent: list[str], oscillating: bool, somewhere_new: bool) -> bool:
     """The same thought three times, or back and forth. Not when that just got it to a window it hadn't been in: three steps called "Opening
     Bluetooth settings" were getting there, and stopping to plan took 18 of the 34 s (Dec 31 2026)."""
@@ -3796,6 +3800,9 @@ def run_task(
                 user_text += f"\nRunning apps with no open window (use click_menubar for menu-bar icons, quit_app to quit named ones): {', '.join(bg_apps)}"
         if _ICON.search(goal) and (bar := controls.icons()):
             user_text += f"\nMenu bar icons by name, left to right (click them with click_menubar, by that name): {', '.join(i.name for i in bar)}"
+        # only then: with this in the instructions for everything, "turn on sync" went looking for another app now and then
+        if ctx_app_is(os_ctx, "System Settings") or LIVE and re.search(r"\b(?:settings|preferences)\b", goal, re.I):
+            user_text += '\nopen_url also opens a page of System Settings by its name, like "x-apple.systempreferences:Displays". That beats looking for it in the sidebar.'
         if _SHELL_FOR_SHALE.search(goal) and _SHALE_CLUES.search(goal) and not _TERM_CLUES.search(goal) and is_running("Shale"):
             user_text += '\nNote: voice dictation often hears "Shale" (this menu-bar app) as "shell" — they likely mean Shale (use click_menubar "Shale"), not Terminal.'
         ctx_app = os_ctx[5:].split(" | ")[0] if os_ctx.startswith("App: ") else ""
