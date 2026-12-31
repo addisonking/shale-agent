@@ -4,16 +4,20 @@ from __future__ import annotations
 
 import base64
 import fcntl
+import functools
 import json
 import os
+import plistlib
 import queue
 import re
 import subprocess
 import tempfile
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
+from urllib.parse import unquote
 
 import Cocoa
 import httpx
@@ -24,6 +28,7 @@ import backend
 import controls
 import guard as guards
 import player
+import pointer
 import quirks
 import speech
 from ApplicationServices import (
@@ -804,13 +809,14 @@ def scroll_front(dy: int) -> None:
         d = Quartz.CGDisplayBounds(Quartz.CGMainDisplayID())
         b = d.origin.x, d.origin.y, d.size.width, d.size.height
     at = b[0] + b[2] / 2, b[1] + b[3] / 2
-    _post(Quartz.CGEventCreateMouseEvent(_SOURCE, Quartz.kCGEventMouseMoved, at, 0))
-    time.sleep(0.015)
-    while dy and not STOP_EVENT.is_set():
-        part = max(-40, min(40, dy))
-        _post(Quartz.CGEventCreateScrollWheelEvent(_SOURCE, Quartz.kCGScrollEventUnitPixel, 1, part * 80))
-        dy -= part
-        time.sleep(0.012)
+    with _borrowed(*at):
+        _post(Quartz.CGEventCreateMouseEvent(_SOURCE, Quartz.kCGEventMouseMoved, at, 0))
+        time.sleep(0.015)
+        while dy and not STOP_EVENT.is_set():
+            part = max(-40, min(40, dy))
+            _post(Quartz.CGEventCreateScrollWheelEvent(_SOURCE, Quartz.kCGScrollEventUnitPixel, 1, part * 80))
+            dy -= part
+            time.sleep(0.012)
 
 
 _BROWSERS: set[str] | None = None
@@ -1046,6 +1052,8 @@ def menubar_points(app_name: str) -> list[tuple[float, float, str]]:
     """[(x, y, label)] of `app_name`'s menu bar status icons, putting our own parent Shale instance first."""
     if not re.sub(r"[^a-z0-9]+", "", app_name.lower()):
         return []
+    if one := controls.icon(app_name, controls.icons()):  # macOS's own have no app: "Wi-Fi", "Battery"
+        return [(one.x, one.y, one.name)]
     ppid = os.getppid()
     hits: list[tuple[int, float, float, str]] = []
     for a in Cocoa.NSWorkspace.sharedWorkspace().runningApplications():
@@ -1277,13 +1285,13 @@ def running_app(pid: int):
 
 def top_window(px: float, py: float) -> dict[str, Any]:
     """What is on top at a point: a window, an open menu, anything that floats. As big as the screen and not a normal window it's only
-    see-through: the Dock always has one of those. Shale's own don't count."""
+    see-through: the Dock always has one of those. Shale's own don't count, nor does the agent's pointer, which is on top of every spot it clicks."""
     whole = Quartz.CGDisplayBounds(Quartz.CGMainDisplayID()).size
     for w in Quartz.CGWindowListCopyWindowInfo(
         Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements, Quartz.kCGNullWindowID
     ) or []:
         b = w.get("kCGWindowBounds") or {}
-        if w.get("kCGWindowOwnerName") == "Shale" or w.get("kCGWindowAlpha", 1) <= 0 or not (
+        if w.get("kCGWindowOwnerName") == "Shale" or w.get("kCGWindowLayer", 0) == pointer.LAYER or w.get("kCGWindowAlpha", 1) <= 0 or not (
                 b.get("X", 0) <= px < b.get("X", 0) + b.get("Width", 0) and b.get("Y", 0) <= py < b.get("Y", 0) + b.get("Height", 0)):
             continue
         if w.get("kCGWindowLayer", 0) != 0 and b.get("Width", 0) * b.get("Height", 0) > 0.8 * whole.width * whole.height:
@@ -1429,9 +1437,69 @@ def open_path(path: str) -> str:
     return f"went to {short} in Finder (title: {_front_title()[:50]!r})"
 
 
+_SETTINGS = "x-apple.systempreferences:"
+_page_key = lambda name: re.sub(r"settings|preferences?|prefs|extension|ext$|pane|macos|[^a-z0-9]", "", name.lower()).rstrip("s")  # noqa: E731
+_ASKS_SETTINGS = re.compile(r"^(?:open(?: up)?|go(?: over)? to|bring up|pull up|show me|take me to)\s+(?:the\s+|my\s+)?(?:mac'?s?\s+|system\s+)?(.+?)\s+(?:settings|preferences)(?:\s+(?:page|pane|panel))?$", re.I)
+# many apps have a page called that as well: which one is for the model to see
+_ANY_APPS = set(map(_page_key, ("general", "about", "appearance", "keyboard", "notifications", "privacy", "privacy & security", "storage", "sharing", "accessibility", "profiles", "family", "home",
+                                "users", "wallet", "focus", "language", "account", "desktop", "network", "sound", "siri", "spotlight")))
+
+
+@functools.cache
+def _settings_pages() -> list[tuple[str, frozenset[str], frozenset[str], frozenset[str]]]:
+    """(what macOS calls it, that and its older ids, its names, its older names) for every page in System Settings."""
+    out = []
+    for p in Path("/System/Library/ExtensionKit/Extensions").glob("*.appex"):
+        try:
+            info = plistlib.loads((p / "Contents/Info.plist").read_bytes())
+            about = info.get("EXAppExtensionAttributes") or {}
+            if about.get("EXExtensionPointIdentifier") != "com.apple.Settings.extension.ui":
+                continue
+            old = (about.get("SettingsExtensionAttributes") or {}).get("legacyBundleIdentifier") or []
+            ids = [info["CFBundleIdentifier"], *([old] if isinstance(old, str) else old)]
+            tail = lambda i: i.removesuffix(".extension").rpartition(".")[2]
+            now, once = ([_page_key(n) for n in names] for names in ((p.stem, info.get("CFBundleDisplayName") or "", tail(ids[0])), map(tail, ids[1:])))
+            out.append((ids[0], frozenset(i.lower() for i in ids), frozenset(now) - {""}, frozenset(once) - {""}))
+        except Exception:  # one of Apple's isn't well-formed
+            continue
+    return out
+
+
+def settings_page(want: str) -> str:
+    """macOS's own id for a page, from that, an older one, one that's nearly right, or only its name. "" if it isn't clearly one."""
+    pages = _settings_pages()
+    key = _page_key(want.removesuffix(".extension").rpartition(".")[2])
+    for hits in ([p for p in pages if want.lower() == p[0].lower()], [p for p in pages if want.lower() in p[1]], [p for p in pages if key in p[2]], [p for p in pages if key in p[3]]):
+        if len(hits) == 1:
+            return hits[0][0]
+    return ""
+
+
+def settings_asked(goal: str) -> tuple[str, bool] | None:
+    """(page, is that all of it) when it begins with opening one that only System Settings has. Like app_to_open, that needs no look."""
+    goal = _LEAD_IN.sub("", goal)
+    first = speech.first_part(goal)
+    m = _ASKS_SETTINGS.match(first.strip(" .?!"))
+    if not m or not settings_page(m[1]) or _page_key(m[1]) in _ANY_APPS and not re.search(r"\b(?:system|mac'?s?)\s", first, re.I):
+        return None
+    return m[1], speech.same(first, goal)
+
+
+def open_settings(want: str) -> str:
+    """A page in System Settings. With "https://" in front of it this opened a broken page in the browser, and then again (Dec 31 2026)."""
+    want, mark, part = unquote(want).strip("/ ").partition("?")
+    page = settings_page(want)
+    prev = _front_title()
+    subprocess.run(["open", _SETTINGS + page + (mark + part if page else "")], check=False)
+    wait_title_settle(prev)
+    return f"opened System Settings at {_front_title()[:50] or want!r}" if page else f"opened System Settings, it has no page called {want!r}"
+
+
 def open_url(url: str, app: str = "") -> str:
     if url.startswith(("/", "~", "file://")):
         return open_path(url.removeprefix("file://"))
+    if m := re.match(rf"^(?:https?://)?{re.escape(_SETTINGS)}(?://)?(.*)", url.strip(), re.I):
+        return open_settings(m[1])
     if not re.match(r"^https?://", url, re.I):
         url = "https://" + url
     cmd = ["open"]
@@ -1462,38 +1530,70 @@ def _post(ev, flags=0) -> None:
     Quartz.CGEventPost(Quartz.kCGHIDEventTap, ev)
 
 
-def _mouse_click(x: float, y: float, button: str = "left", clicks: int = 1) -> None:
-    pt = (x, y)
-    _post(Quartz.CGEventCreateMouseEvent(_SOURCE, Quartz.kCGEventMouseMoved, pt, 0))
-    time.sleep(0.004)
-    if button == "right":
-        down_t, up_t, btn = Quartz.kCGEventRightMouseDown, Quartz.kCGEventRightMouseUp, Quartz.kCGMouseButtonRight
-    else:
-        down_t, up_t, btn = Quartz.kCGEventLeftMouseDown, Quartz.kCGEventLeftMouseUp, Quartz.kCGMouseButtonLeft
+@contextmanager
+def _borrowed(x: float, y: float, back: float | None = pointer.BACK, press: bool = False, to: tuple[float, float] | None = None) -> Iterator[None]:
+    """The user's mouse is ours for one move at x, y, or from there `to` somewhere. The agent's own pointer goes along."""
+    if not LIVE:  # evals and tests
+        yield
+        return
+    pointer.borrow(hide=back is not None)
+    pointer.show(x, y, press)
+    try:
+        yield
+        if to:
+            pointer.show(*to)
+    finally:
+        pointer.give_back(*(to or (x, y)), back)
 
-    for c in range(1, clicks + 1):
-        ev_d = Quartz.CGEventCreateMouseEvent(_SOURCE, down_t, pt, btn)
-        Quartz.CGEventSetIntegerValueField(ev_d, Quartz.kCGMouseEventClickState, c)
-        _post(ev_d)
-        time.sleep(0.008)
-        ev_u = Quartz.CGEventCreateMouseEvent(_SOURCE, up_t, pt, btn)
-        Quartz.CGEventSetIntegerValueField(ev_u, Quartz.kCGMouseEventClickState, c)
-        _post(ev_u)
-        if c < clicks:
-            time.sleep(0.015)
+
+def _hover(x: float, y: float) -> None:
+    """Stays there until the next move: what shows up under a mouse goes when it leaves."""
+    with _borrowed(x, y, back=None):
+        _post(Quartz.CGEventCreateMouseEvent(_SOURCE, Quartz.kCGEventMouseMoved, (x, y), 0))
+
+
+def _wheel(x: float, y: float, dy: int, dx: int) -> None:
+    """In pixels, and over that spot: it goes to whatever is under the mouse."""
+    with _borrowed(x, y):
+        _post(Quartz.CGEventCreateMouseEvent(_SOURCE, Quartz.kCGEventMouseMoved, (x, y), 0))
+        time.sleep(0.015)
+        _post(Quartz.CGEventCreateScrollWheelEvent(_SOURCE, Quartz.kCGScrollEventUnitPixel, 2, dy, dx))
+
+
+def _mouse_click(x: float, y: float, button: str = "left", clicks: int = 1) -> None:
+    with _borrowed(x, y, pointer.BACK_RIGHT if button == "right" else pointer.BACK, press=True):
+        pt = (x, y)
+        _post(Quartz.CGEventCreateMouseEvent(_SOURCE, Quartz.kCGEventMouseMoved, pt, 0))
+        time.sleep(0.004)
+        if button == "right":
+            down_t, up_t, btn = Quartz.kCGEventRightMouseDown, Quartz.kCGEventRightMouseUp, Quartz.kCGMouseButtonRight
+        else:
+            down_t, up_t, btn = Quartz.kCGEventLeftMouseDown, Quartz.kCGEventLeftMouseUp, Quartz.kCGMouseButtonLeft
+
+        for c in range(1, clicks + 1):
+            ev_d = Quartz.CGEventCreateMouseEvent(_SOURCE, down_t, pt, btn)
+            Quartz.CGEventSetIntegerValueField(ev_d, Quartz.kCGMouseEventClickState, c)
+            _post(ev_d)
+            time.sleep(0.008)
+            ev_u = Quartz.CGEventCreateMouseEvent(_SOURCE, up_t, pt, btn)
+            Quartz.CGEventSetIntegerValueField(ev_u, Quartz.kCGMouseEventClickState, c)
+            _post(ev_u)
+            if c < clicks:
+                time.sleep(0.015)
 
 
 def _mouse_drag(x1: float, y1: float, x2: float, y2: float) -> None:
-    _post(Quartz.CGEventCreateMouseEvent(_SOURCE, Quartz.kCGEventMouseMoved, (x1, y1), 0))
-    time.sleep(0.008)
-    _post(Quartz.CGEventCreateMouseEvent(_SOURCE, Quartz.kCGEventLeftMouseDown, (x1, y1), Quartz.kCGMouseButtonLeft))
-    steps = 8
-    for i in range(1, steps + 1):
-        t = i / steps
-        pt = (x1 + (x2 - x1) * t, y1 + (y2 - y1) * t)
-        _post(Quartz.CGEventCreateMouseEvent(_SOURCE, Quartz.kCGEventLeftMouseDragged, pt, Quartz.kCGMouseButtonLeft))
+    with _borrowed(x1, y1, press=True, to=(x2, y2)):
+        _post(Quartz.CGEventCreateMouseEvent(_SOURCE, Quartz.kCGEventMouseMoved, (x1, y1), 0))
         time.sleep(0.008)
-    _post(Quartz.CGEventCreateMouseEvent(_SOURCE, Quartz.kCGEventLeftMouseUp, (x2, y2), Quartz.kCGMouseButtonLeft))
+        _post(Quartz.CGEventCreateMouseEvent(_SOURCE, Quartz.kCGEventLeftMouseDown, (x1, y1), Quartz.kCGMouseButtonLeft))
+        steps = 8
+        for i in range(1, steps + 1):
+            t = i / steps
+            pt = (x1 + (x2 - x1) * t, y1 + (y2 - y1) * t)
+            _post(Quartz.CGEventCreateMouseEvent(_SOURCE, Quartz.kCGEventLeftMouseDragged, pt, Quartz.kCGMouseButtonLeft))
+            time.sleep(0.008)
+        _post(Quartz.CGEventCreateMouseEvent(_SOURCE, Quartz.kCGEventLeftMouseUp, (x2, y2), Quartz.kCGMouseButtonLeft))
 
 
 def _press_keys(keys: list[str] | str) -> None:
@@ -1688,6 +1788,28 @@ def label_at(px: float, py: float) -> str:
     except Exception:
         pass
     return ""
+
+
+def changes_something(px: float, py: float) -> bool:
+    """Is that a switch, a slider or a choice, and not a way to somewhere? In System Settings a list on the page is one too (a resolution, a
+    network), and what is in a menu that says what it's set to."""
+    try:
+        err, node = AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), px, py, None)
+        above = []
+        while err == 0 and node is not None and len(above) < 14:
+            role, sub = _ax(node, "AXRole"), _ax(node, "AXSubrole")
+            if role in ("AXSlider", "AXIncrementor") or role == "AXCheckBox" and sub != "AXToggleButton" or role == "AXRadioButton" and sub != "AXTabButton" and "AXTabGroup" != _ax(_ax(node, "AXParent"), "AXRole"):
+                return True
+            if role == "AXPopUpButton" and "AXMenuItem" in above:
+                return True
+            if role in ("AXWindow", "AXWebArea", "AXApplication"):
+                break
+            above.append(role)
+            err, node = AXUIElementCopyAttributeValue(node, "AXParent", None)
+        # the sidebar is a list as well, but only in one scroll area
+        return "AXRow" in above and above.count("AXScrollArea") > 1 and front_app() == "System Settings"
+    except Exception:
+        return False
 
 
 def in_dock(px: float, py: float) -> bool:
@@ -2007,7 +2129,7 @@ def exec_action(
         return False, f"right_click({px:.0f},{py:.0f})"
     if t == "move":
         px, py = to_pt(act["x"], act["y"])
-        _post(Quartz.CGEventCreateMouseEvent(_SOURCE, Quartz.kCGEventMouseMoved, (px, py), 0))
+        _hover(px, py)
         return False, f"move({px:.0f},{py:.0f})"
     if t == "drag":
         x1, y1 = to_pt(act["x"], act["y"])
@@ -2021,13 +2143,10 @@ def exec_action(
             # Default to the front window's center so the scroll never lands on some other window
             b = _front_bounds()
             px, py = (b[0] + b[2] / 2, b[1] + b[3] / 2) if b else to_pt(500, 500)
-        _post(Quartz.CGEventCreateMouseEvent(_SOURCE, Quartz.kCGEventMouseMoved, (px, py), 0))
-        time.sleep(0.015)
         dy = int(act.get("dy", -5))
         dx = int(act.get("dx", 0))
         # Pixel units: dy=-10 is roughly one window height down
-        ev = Quartz.CGEventCreateScrollWheelEvent(_SOURCE, Quartz.kCGScrollEventUnitPixel, 2, dy * 80, dx * 80)
-        _post(ev)
+        _wheel(px, py, dy * 80, dx * 80)
         return False, f"scroll({dx},{dy})"
     if t == "type":
         txt = str(act.get("text", ""))
@@ -2834,6 +2953,16 @@ def moving(capturer, at: tuple[float, float] = (500, 420), apart: float = 0.4) -
     return click_changed(first, capturer.capture()[0], *at, r=300)
 
 
+def ctx_app_is(ctx: str, app: str) -> bool:
+    return ctx.startswith("App: ") and ctx[5:].split(" | ")[0] == app
+
+
+def in_circles(recent: list[str], oscillating: bool, somewhere_new: bool) -> bool:
+    """The same thought three times, or back and forth. Not when that just got it to a window it hadn't been in: three steps called "Opening
+    Bluetooth settings" were getting there, and stopping to plan took 18 of the 34 s (Dec 31 2026)."""
+    return not somewhere_new and (oscillating or len(recent) >= 3 and max(recent.count(t) for t in recent) >= 3)
+
+
 def _alternating(items: list[str]) -> bool:
     return len(items) == 4 and items[0] != items[1] and items[:2] == items[2:]
 
@@ -2895,20 +3024,29 @@ def _wrong_panel_control(panel: str, on: str, real: str) -> bool:
     return bool(names and not names.intersection(re.findall(r"\w+", f"{panel} {on}".lower())))
 
 
+_IN_BAR = re.compile(r"\bmenu ?bar\b|\bstatus (?:icon|item)s?\b", re.I)
+_ICON = re.compile(_IN_BAR.pattern + r"|\bicons?\b", re.I)
+
+
 def named_control(goal: str, panel: str, frame: tuple[float, float, float, float]) -> tuple[dict[str, Any], bool] | None:
     """(a click on the one control they can mean, whether that is all they want), from its name alone. None: have the model look."""
     said = None if panel else controls.asked(_LEAD_IN.sub("", goal.strip().rstrip("?")))
     if not (panel and _PANEL.search(panel)) and not said or player.wanted(goal):
         return None
-    if said and not said[1] and apps_named(goal):  # "open Notes" is about the app
+    in_bar = bool(said and _IN_BAR.search(goal))
+    if said and not said[1] and not in_bar and apps_named(goal):  # "open Notes" is about the app
         return None
     app = _front()
     pid = int(app.processIdentifier()) if app else -1
-    if pid in _host_pids():
+    ours = pid in _host_pids()  # nothing in the window the command was typed in, but the menu bar is anyone's
+    if ours and not (said and _ICON.search(goal)):
         return None
     is_panel = lambda name: bool(_PANEL.search(name))
-    there = controls.on_screen(pid, is_panel if panel else lambda name: controls.called(name) == said[0], label_at)
+    there = [] if ours or in_bar else controls.on_screen(pid, is_panel if panel else lambda name: controls.called(name) == said[0], label_at)
     one = controls.panel(panel, there, is_panel) if panel else controls.named(said[0], there)
+    if not there and said and _ICON.search(goal):
+        one = controls.icon(said[0], controls.icons())
+        said = said[0], True  # "open screen mirroring from the menu bar" is that one click too. The model didn't take its small, empty menu for it: 31 s
     # sending, deleting, stopping and putting away need more thought than a name
     if not one or guards.label_kind(guards.ButtonLabel(one.name)) or guards.stops(one.name) or guards.puts_away(one.name) or presses_back(one.name, set(), goal):
         return None
@@ -3272,6 +3410,7 @@ def run_task(
     tried_note = ""  # a notification it couldn't close by itself
     first_half = ""  # what was said before a quick re-press
     claim = ""  # it said "done" along with its last actions: check that next instead of asking again
+    windows_seen: set[str] = set()
     stuck = 0  # consecutive steps that changed nothing; at 2 the reasoning planner takes the next step
     pending_effect: int | None = None  # index in steps of the last executed step, until its effect is noted
     cut_short = False  # they went on talking in the middle of it: what it didn't get to says nothing about what it did
@@ -3474,18 +3613,19 @@ def run_task(
                 goal, before, settled = before.split(" | ")[-1], " | ".join(before.split(" | ")[:-1]), None
                 panel = _panel_request(goal)
 
-        if (opens := app_to_open(goal, open_windows())) and opens[0] not in opened:
+        page = settings_asked(goal) if LIVE else None  # evals have no System Settings of their own
+        if (opens := page and (f"{page[0]} settings", page[1]) or app_to_open(goal, open_windows())) and opens[0] not in opened:
             app, all_of_it = opens
             opened.add(app)
             t_open = time.perf_counter()
             if on_step:
                 on_step(f"Opening {app}")
-            note = open_app(app)
-            if _said_name(front_app()) == _said_name(app):  # "pending focus" may never come
+            note = open_settings(page[0]) if page else open_app(app)
+            if page or _said_name(front_app()) == _said_name(app):  # "pending focus" may never come
                 focus_kept.meant()
             print(f"        [{note}, {(time.perf_counter() - t_open) * 1000:.0f}ms, no model]", flush=True)
             _log(event="opened", app=app, note=note, ms=round((time.perf_counter() - t_open) * 1000))
-            as_said = _said_name(app) in " ".join(re.findall(r"[a-z0-9]+", goal.lower()))
+            as_said = page or _said_name(app) in " ".join(re.findall(r"[a-z0-9]+", goal.lower()))
             steps.append(f"{turn}. Opening {app} -> {note}" + ("" if as_said else ". That is the app they meant, the name was misheard"))
             settled = None
             if all_of_it and not before and not note.startswith("error"):
@@ -3568,6 +3708,8 @@ def run_task(
             a_little = missed and not guard.gone and small_change(prev_jpeg, jpeg, prev_clicks)  # after a send nothing gets softened
             was_there = spot_before(prev_jpeg, jpeg, *prev_clicks[-1]) if missed and not guard.gone else b""
             window, _, focus = current.partition(" | Focused: ")
+            somewhere_new = window not in windows_seen
+            windows_seen |= {window, previous.partition(" | Focused: ")[0]}
             same_window = window == previous.partition(" | Focused: ")[0]
             much = pending_panel and same_window and _layout_changed(prev_jpeg, jpeg)
             # in dark mode a sparse panel comes and goes with hardly a change in brightness: any change is worth a look
@@ -3645,7 +3787,7 @@ def run_task(
             # to the starting frame after just two steps (even if the clicks drifted).
             oscillating = _alternating(recent_actions) or _alternating(recent) or (
                 not cut_short and bool(prev2_jpeg) and same_screen(prev2_jpeg, jpeg) and not same_screen(prev_jpeg, jpeg))
-            if oscillating or (len(recent) >= 3 and max(recent.count(t) for t in recent) >= 3):
+            if in_circles(recent, oscillating, somewhere_new):
                 stuck = max(stuck, 2)
         # "settle this and go to the top one": once it's settled, only the rest is left to read
         user_text = f"Goal: {plainly(guards.without(goal, [v for v, _ in guard.away if guard.due_away(v) is None]) or goal)}\n"
@@ -3678,6 +3820,11 @@ def run_task(
         if not os.environ.get("SKY_DRY"):
             if bg_apps := running_apps_without_window(windows):
                 user_text += f"\nRunning apps with no open window (use click_menubar for menu-bar icons, quit_app to quit named ones): {', '.join(bg_apps)}"
+        if _ICON.search(goal) and (bar := controls.icons()):
+            user_text += f"\nMenu bar icons by name, left to right (click them with click_menubar, by that name): {', '.join(i.name for i in bar)}"
+        # only then: with this in the instructions for everything, "turn on sync" went looking for another app now and then
+        if ctx_app_is(os_ctx, "System Settings") or LIVE and re.search(r"\b(?:settings|preferences)\b", goal, re.I):
+            user_text += '\nopen_url also opens a page of System Settings by its name, like "x-apple.systempreferences:Displays". That beats looking for it in the sidebar.'
         if _SHELL_FOR_SHALE.search(goal) and _SHALE_CLUES.search(goal) and not _TERM_CLUES.search(goal) and is_running("Shale"):
             user_text += '\nNote: voice dictation often hears "Shale" (this menu-bar app) as "shell" — they likely mean Shale (use click_menubar "Shale"), not Terminal.'
         ctx_app = os_ctx[5:].split(" | ")[0] if os_ctx.startswith("App: ") else ""
@@ -3699,6 +3846,10 @@ def run_task(
                           + ": if it isn't in Open windows, it is a tab" + (f". open_app {browser} and look through its tabs." if look_first else f" in {browser}: click it."))
         if gone := sorted(a for a in closed if not windows_of(a)):
             user_text += f"\nClosed in this task, macOS confirms it: {', '.join(gone)}. Don't open it again to close it again."
+            if quit_ := [a for a in gone if guards.only_quits(goal) and not is_running(a)]:
+                user_text += f" Quitting {' and '.join(quit_)} is all that getting rid of it means: the app itself stays installed. If nothing else is left to do, emit done."
+        if guards.only_shown(goal) and not before:
+            user_text += "\nThey only want to be taken there, the rest they do themselves: once it's open, emit done. Click nothing on it that changes something."
         # names of installed apps in what was said (or it goes looking for "T3 Code" on the screen)
         matched_apps = [a for a in apps_named(goal) if a not in opened and a != front_app() and _said_name(a) not in sites and not (open_already and not is_running(a)) and not any(f"opened {a}" in s for s in steps)]
         if matched_apps:
@@ -4078,8 +4229,12 @@ def run_task(
                 aimed_at = act.get("x"), act.get("y")
                 if float(act.get("y", 0)) < 40:
                     on_txt = str(act.get("on") or "")
-                    if spot := menu_point(on_txt):
+                    if found:
+                        pass  # that came by its name
+                    elif spot := menu_point(on_txt):
                         act["x"], act["y"] = (spot[0] - ox) / sw * 1000, (spot[1] - oy) / sh * 1000
+                    elif float(act.get("x", 0)) > 400 and (icon := controls.icon(on_txt or thought_of(raw), controls.icons())):
+                        act["x"], act["y"], act["on"] = (icon.x - ox) / sw * 1000, (icon.y - oy) / sh * 1000, icon.name
                     elif float(act.get("x", 0)) > 400 and (mb_apps := apps_named(on_txt)) and (pts := menubar_points(mb_apps[0])):
                         act["x"], act["y"] = (pts[0][0] - ox) / sw * 1000, (pts[0][1] - oy) / sh * 1000
                 x, y = float(act.get("x", 0)), float(act.get("y", 0))
@@ -4141,6 +4296,17 @@ def run_task(
                     why = raw[:200]
                 if guards.stops(real or on, why) and not guard.said_stop():
                     notes.append("BLOCKED click: that stops what is running there, and they didn't ask for that. To send a message, type it and press return")
+                    claim = ""
+                    break
+                if guards.only_shown(goal) and not before and (spot := aimed(act, at)) and changes_something(*spot):
+                    guard.kept += 1
+                    if guard.kept > 2:
+                        final_msg = "It's open, the rest is yours"
+                        _log(event="done", turn=turn, msg=final_msg)
+                        _remember(base, goal, final_msg)
+                        return final_msg
+                    notes.append(f"BLOCKED click: {(real or on or 'that')[:40]!r} changes something, and they only want to be taken there. If it's open, emit done")
+                    _log(event="only_shown", turn=turn, action=act)
                     claim = ""
                     break
                 if presses_back(real or on, set(), goal):
@@ -4303,7 +4469,7 @@ def run_task(
                         times -= 1
                     act["repeat"] = times
             # while the sentence is still going, only things that are easy to take back. words wait for all the words
-            needs_final = panel or kind or closing or away or at in ("type", "close_window") or keys & {"w", "q", "return", "enter"}
+            needs_final = panel or kind or closing or away or at in ("type", "close_window") or keys & {"w", "q", "return", "enter"} or at in ("click", "double_click") and guards.only_wished(goal)
             if mid_sentence and needs_final:
                 if voice_monitor.is_speaking:
                     _say(event="waits")
@@ -4364,6 +4530,17 @@ def run_task(
                     break
                 yes = bool(asked) and guards.says_yes(goal)
                 said = guard.words("delete")
+                if app_itself := [f for f in files if not yes and guards.only_quits(said or goal) and (it := resolve_app(f)) and it[0].lower() == f.removesuffix(".app").lower()]:
+                    guard.held += 1
+                    if guard.held > 1:
+                        final_msg = f"Closed {app_itself[0]}" if not is_running(app_itself[0]) else f"Didn't delete {app_itself[0]}"
+                        _log(event="done", turn=turn, msg=final_msg)
+                        _remember(base, goal, final_msg)
+                        return final_msg
+                    notes.append(f"BLOCKED delete: that is the app {app_itself[0]} itself, and they only want it closed. quit_app does that. If it's closed already, emit done")
+                    _log(event="app_itself", turn=turn, action=act, files=files)
+                    claim = ""
+                    break
                 if yes or guard.asks("delete"):
                     verdict = guard.may_trash(files, said, goal, meant_doc or open_doc(), selected_before, asked)
                     if verdict and (verdict[0] == "ask" or guard.held > 1):

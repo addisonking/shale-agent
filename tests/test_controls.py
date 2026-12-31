@@ -140,3 +140,68 @@ def test_an_earlier_request_goes_first(press, monkeypatch):
     monkeypatch.setattr(sky, "named_control", lambda *a: looked.append(a))
     press("Dana", "Rename this thread", [{"type": "done", "message": "ok"}] * 6, voice_monitor=Voice())
     assert not looked
+
+
+BAR = [controls.Icon(n, x, 20, frozenset(map(controls._key, also))) for n, x, also in (
+    ("Clamperl", 1459, ("Clamperl",)), ("Wi\u2011Fi", 1533, ("Wi\u2011Fi", "wifi")), ("Battery", 1573, ("Battery",)), ("Control Center", 1615, ("Control Center", "controlcenter")))]
+
+
+@pytest.mark.parametrize("said, name", [
+    ("wifi", "Wi\u2011Fi"), ("Wi-Fi icon", "Wi\u2011Fi"), ("wifi icon in menu bar", "Wi\u2011Fi"), ("the Wi-Fi symbol in the top menu bar", "Wi\u2011Fi"), ("Clicking wifi menu icon", "Wi\u2011Fi"),
+    ("control center", "Control Center"), ("battery status icon", "Battery"), ("clamperl", "Clamperl"),
+    ("wifi and battery", None), ("battery settings", None), ("the icon in the menu bar", None), ("", None), ("bluetooth", None),
+])
+def test_an_icon_in_the_menu_bar_by_its_name(said, name):
+    one = controls.icon(said, BAR)
+    assert (one and one.name) == name
+
+
+def test_two_with_that_name_are_for_the_model():
+    assert controls.icon("clamperl", BAR + [BAR[0]._replace(x=1400)]) is None
+
+
+def bar_item(name, x, pid=1, ident="", sub="AXMenuExtra", role="AXMenuBarItem", title=""):
+    return {"AXRole": role, "AXSubrole": sub, "AXTitle": title, "AXDescription": name, "AXIdentifier": ident, "AXPosition": At(x, 8), "AXSize": At(0, 0, 24, 22), "pid": pid}
+
+
+def test_reads_the_menu_bar(monkeypatch):
+    """Right to left, over a notch, and not into the menus of the app in front."""
+    tree(monkeypatch)
+    from types import SimpleNamespace as N
+    there = [bar_item("Clock", 950, ident="com.apple.menuextra.clock"), bar_item("Wi\u2011Fi, connected, 3 bars", 900, ident="com.apple.menuextra.wifi"), bar_item("", 870, pid=2),
+             bar_item("", 630, pid=3, title="Clamperl: staying awake"), bar_item("Help", 600, sub=None), bar_item("Hidden", 560)]
+    at = lambda wide, x, y, _: next(((0, i) for i in there if i["AXPosition"].x <= x < i["AXPosition"].x + 24), (0, {"AXRole": "AXWindow"}))
+    monkeypatch.setattr(controls, "AXUIElementCopyElementAtPosition", at)
+    monkeypatch.setattr(controls, "AXUIElementCreateSystemWide", lambda: None)
+    monkeypatch.setattr(controls, "AXUIElementGetPid", lambda node, _: (0, node["pid"]))
+    monkeypatch.setattr(controls.Quartz, "CGDisplayBounds", lambda _: N(size=N(width=1000, height=600), origin=N(x=0, y=0)))
+    apps = {1: ("com.apple.controlcenter", "Control Center"), 2: ("io.tailscale", "Tailscale"), 3: ("clamperl", "Clamperl")}
+    monkeypatch.setattr(controls.Cocoa, "NSRunningApplication", N(runningApplicationWithProcessIdentifier_=lambda pid: N(bundleIdentifier=lambda: apps[pid][0], localizedName=lambda: apps[pid][1])))
+    assert [(i.name, i.x) for i in controls.icons()] == [("Clamperl", 642), ("Tailscale", 882), ("Wi\u2011Fi", 912), ("Clock", 962)]
+    assert controls.icon("control center", controls.icons()) is None, "that's who draws them, not what they're called"
+
+
+@pytest.mark.parametrize("goal, host, on, done", [
+    ("click the wifi icon in the menu bar", True, "Wi\u2011Fi", True), ("click the wifi icon", True, "Wi\u2011Fi", True), ("tap the control center icon", False, "Control Center", True),
+    ("open the battery menu in the menu bar", False, "Battery", True),
+    ("click wifi", False, None, None), ("click the file menu in the menu bar", False, None, None),
+])
+def test_an_icon_needs_no_model(monkeypatch, goal, host, on, done):
+    from types import SimpleNamespace as N
+    monkeypatch.setattr(sky, "_front", lambda: N(processIdentifier=lambda: 5))
+    monkeypatch.setattr(sky, "_host_pids", lambda: {5} if host else set())
+    monkeypatch.setattr(controls, "icons", lambda: BAR)
+    monkeypatch.setattr(sky, "apps_named", lambda text: [])
+    got = sky.named_control(goal, "", (1800, 1169, 0, 0))
+    assert (got and (got[0]["on"], got[1])) == (on and (on, done))
+
+
+def test_in_the_window_first(monkeypatch):
+    """"Click the battery icon" with one in the window: that one, and with nothing named so there the menu bar's."""
+    from types import SimpleNamespace as N
+    monkeypatch.setattr(sky, "_front", lambda: N(processIdentifier=lambda: 5))
+    monkeypatch.setattr(sky, "_host_pids", lambda: set())
+    monkeypatch.setattr(controls, "icons", lambda: BAR)
+    monkeypatch.setattr(controls, "on_screen", lambda pid, wanted, label_at: [C("Battery", 300, 300)])
+    assert sky.named_control("click the battery icon", "", (1000, 1000, 0, 0))[0]["y"] == 300
+    assert sky.named_control("click the battery icon in the menu bar", "", (1800, 1000, 0, 0))[0]["y"] == 20

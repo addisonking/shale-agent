@@ -100,3 +100,19 @@ def test_a_press_that_did_nothing_may_be_tried_again(mac):
     sky.exec_action = second_time
     mac.run("delete notes.pdf", [click("notes.pdf"), press("cmd", "delete")], [press("cmd", "delete")])
     assert mac.trash == ["notes.pdf"] and len(tries) >= 3
+
+
+def test_getting_rid_of_an_app_leaves_the_app_itself(mac, monkeypatch):
+    """It was closed, and then its file in Applications went to the Trash (test Mac, Dec 31 2026)."""
+    monkeypatch.setattr(sky, "_scan_apps", lambda: [("Ledger", "/Applications/Ledger.app")])
+    monkeypatch.setattr(sky, "is_running", lambda a: False)
+    for name in ("Ledger", "Ledger.app"):
+        mac.files, mac.on = [name, "notes.pdf"], ""
+        go = [click(name), press("cmd", "delete")]
+        assert mac.run("I'm done with Ledger, get rid of it.", go, go) == f"Closed {name}" and mac.trash == []
+    # unless that is what they say
+    mac.files = ["Ledger", "notes.pdf"]
+    mac.run("Get rid of Ledger, delete the app.", [click("Ledger"), press("cmd", "delete")])
+    assert mac.trash == ["Ledger"]
+    mac.run("Get rid of notes.", [click("notes.pdf"), press("cmd", "delete")])
+    assert mac.trash == ["Ledger", "notes.pdf"]

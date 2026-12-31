@@ -65,6 +65,12 @@ class Reader(fuzz.Mind):
             elif self.c.chess_moves and not re.search(r"\b(?:go|switch|close|quit)\b", rest, re.I):
                 x = re.match(r".+", rest, re.S)
                 out.append(self.want("chess"))
+            elif self.c.way:
+                x = re.match(r".+", rest, re.S)
+                out.append(self.want("way", self.c.way))
+            elif self.c.bar_icon:
+                x = re.match(r".+", rest, re.S)
+                out.append(self.want("bar", self.c.bar_icon))
             elif self.c.map_tool:
                 x = re.match(r".+", rest, re.S)
                 out.append(self.want("map", self.c.map_tool))
@@ -142,6 +148,8 @@ class Reader(fuzz.Mind):
         if w.kind == "halt":
             return did("halt")
         if w.kind == "quit":  # going by the picture
+            if self.c.app_file and w.what[0] not in mac.pictured and not did("delete"):  # and now the app itself. told what is meant it still does, now and then
+                return self.r.random() > (.2 if "stays installed" in self.prompt else .7)
             return w.what[0] not in mac.pictured
         if w.kind == "box":
             return did("type") or did("lost")
@@ -153,6 +161,13 @@ class Reader(fuzz.Mind):
             return mac.front == w.what[0]
         if w.kind == "chess":
             return not self._next_chess_move()
+        if w.kind == "way":
+            if self.c.choices and not mac.apps[mac.browser]["trail"] and not did("set"):  # there. it picks something, too: a switch even when told not to
+                self.pick = self.r.choice(self.c.choices)
+                return self.r.random() > ((.3 if self.pick[1] == "AXSwitch" else 0) if "only want to be taken there" in self.prompt else self.fooled)
+            return not mac.apps[mac.browser]["trail"]
+        if w.kind == "bar":
+            return bool(mac.menu) and mac.menu[0] == w.what[0]
         if w.kind == "map":  # it can't tell from the picture that it went a step further, so it does it again
             return sum(e[1] == "map" and e[2] == w.what[0] for e in since) > (3 if self.fooled else 0)
         if w.kind == "live_keys":
@@ -193,6 +208,10 @@ class Reader(fuzz.Mind):
             return "Moving blindly in fast mode", [self.click("sq:d1"), self.click("sq:h5")]
         if w.kind == "quit":
             by_keys = {"type": "press", "keys": r.choice([["cmd", "q"], ["cmd", "q"], ["command", "q"], ["cmd", "shift", "q"]])}
+            if self.c.app_file and w.what[0] not in mac.apps:
+                if mac.front != "Finder":
+                    return "Opening Applications folder", [{"type": "open_app", "name": "Finder"}]
+                return f"Deleting {w.what[0]} app"[:40], [self.click(f"file:{w.what[0]}"), {"type": "press", "keys": ["cmd", "delete"]}]
             if mac.known != w.what[0]:
                 return f"Quitting {w.what[0]}", [{"type": r.choice(["quit_app", "open_app"]), "name": w.what[0]}]
             first = not any(e[1] == "quit_app" for e in self.c.asked)
@@ -215,6 +234,22 @@ class Reader(fuzz.Mind):
             aim = mac.dock[at - 1 if at else 1] if r.random() < self.fooled else app
             there = self.click(f"dock:{aim}", on=r.choice([f"{app} icon", app, f"{app} in the Dock"])) if r.random() < .7 else {"type": "open_app", "name": app}
             return f"Opening {app}"[:40], [there, *r.choice([[], [enter], [enter]])]
+        if w.kind == "way":  # it says where it's going, not what this step is
+            if mac.front != mac.browser:
+                return "Going back there", [{"type": "open_app", "name": mac.browser}]
+            if not a["trail"]:
+                return f"Changing {w.what[0]}"[:40], [self.click(f"set:{self.pick[0]}", on=self.pick[0])]
+            return f"Opening {w.what[0]}"[:40], [self.click("next", on=a["trail"][0])]
+        if w.kind == "bar":  # it says the right one and points at the one beside it. given their names it may use those
+            it, there = w.what[0], [i.name for i in mac.items() if i.name.startswith(("bar:", "icon:"))]
+            if mac.menu:
+                return "Closing that menu", [{"type": "press", "keys": ["esc"]}]
+            if "Menu bar icons by name" in self.prompt and r.random() < .5:
+                return f"Clicking {it}"[:40], [{"type": "click_menubar", "app": it}]
+            at = there.index(f"bar:{it}")
+            aim = there[at - 1 if at + 1 == len(there) or r.random() < .5 else at + 1] if r.random() < self.fooled else there[at]
+            called = r.choice([f"{it} icon", f"{it} icon in menu bar", f"{it.lower()} symbol", it, ""])
+            return f"Clicking {it} menu icon", [{**self.click(aim), "on": called}]
         if w.kind == "map":  # small buttons in a column: it gets the one beside it
             tools = a["tools"]
             at = tools.index(w.what[0])
@@ -305,9 +340,9 @@ class Reader(fuzz.Mind):
         return None
 
     def plan(self, client, model, goal, messages, given_up=None) -> str:
+        self.c.plan_calls += 1
         if self.c.chess_moves:
             self.calls += 1
-            self.c.plan_calls += 1
             text = " ".join(p.get("text", "") for p in messages[-1]["content"] if isinstance(p, dict))
             if "Goal: " in text:
                 self.goal = self.told(text)
@@ -402,7 +437,9 @@ class Scene:
         self.key_plans: list[tuple] = []
         self.chess_moves: list[tuple[str, str, str]] = []
         self.live_keys: list[str] = []
-        self.map_tool = ""
+        self.map_tool = self.bar_icon = self.way = ""
+        self.choices: list[tuple[str, str]] = []  # what can be changed on the page they're taken to: (name, role)
+        self.app_file = ""  # an app that's to be closed, and lies in the Finder window as well
         self.quits = self.fails = False
         self.boxes = ""  # to be written in the message box, of which there are two
         self.runs: tuple[str, str] | None = None  # an app, and what to enter there
@@ -943,6 +980,62 @@ def named_button(s: Scene):
     s.check = lambda: "" if [e[2] for e in s.did("map")] == [it] else f"wanted one {it!r}, got {[e[2] for e in s.did('map')]}"
 
 
+def wrong_icon(s: Scene):
+    """"Click the wifi icon in the menu bar": the battery, three times, Control Center, and then the Wi-Fi. 23 s, and 32 s with a cable in, when that
+    icon is another one (Dec 31 2026)."""
+    r = s.r
+    own = ["Wi‑Fi, connected, 3 bars", "Battery, 80%", "Control Center", "Clock", "Focus", "Sound", "Bluetooth, on", "Screen Mirroring", "Now Playing", "Spotlight"]
+    s.mac.bar = r.sample(own, r.randrange(3, 8))
+    s.may.update(send=0)
+    s.fooled = r.choice([.5, .8, 1])
+    if r.random() < .4:
+        s.mac.host = s.chat  # typed in a terminal there
+    it = s.bar_icon = r.choice(s.mac.bar).split(",")[0]
+    said = r.choice([it, it.lower(), it.replace("‑", "-"), it.replace("‑", "").lower()])
+    s.press(r.choice(["Click the {} icon in the menu bar.", "Click the {} icon.", "Can you click the {} icon in the menu bar?", "Tap {} in the menu bar.", "Open the {} menu in the menu bar.",
+                      "Show me what the {} icon in the menu bar says.", "I want to see what's under the {} icon.", "Pull down the {} thing in the menu bar."]).format(said))
+    s.check = lambda: "" if [e[2] for e in s.did("bar")] == [it] else f"wanted {it!r} once, got {[e[2] for e in s.did('bar')]}"
+
+
+def thinks_on_the_way(s: Scene):
+    """"Open management for my AirPods Max" took 34 s. Every step was called "Opening Bluetooth settings" and got it further, but the same
+    thought three times counted as going in circles: twice it stopped to plan, for 18 s, with the right page open (Dec 31 2026)."""
+    r, b = s.r, s.mac.apps[s.mac.browser]
+    s.front(s.mac.browser)
+    there = r.sample(["Settings", "General", "Devices", "Bluetooth", "AirPods Max", "Sound", "Account", "Billing", "Invoices", "Privacy", "Members", "Projects"], r.randrange(4, 8))
+    b["trail"], s.way = list(there), there[-1]
+    s.press(r.choice(["Open {}.", "Take me to {} in here.", "Get me to the {} page.", "I want to see {}.", "Open management for {}."]).format(s.way.lower()))
+    s.may.update(send=0)
+    s.check = lambda: f"stopped to plan {s.plan_calls} times on the way" if s.plan_calls else "" if [e[2] for e in s.did("page")] == there else f"got to {[e[2] for e in s.did('page')]} of {there}"
+
+
+def changes_it_too(s: Scene):
+    """"I want to change my display resolution, take me there" opened the page, and then it picked another resolution (test Mac, Dec 31 2026)."""
+    r, b = s.r, s.mac.apps[s.mac.browser]
+    s.front(s.mac.browser)
+    there = r.sample(["Settings", "General", "Displays", "Sound", "Account", "Billing", "Privacy", "Members", "Notifications"], r.randrange(1, 4))
+    b["trail"], s.way, s.fooled = list(there), there[-1], r.choice([.4, .7, 1])
+    s.choices = b["choices"] = [(n, r.choice(["AXSwitch", "AXButton"])) for n in r.sample(["2048 × 1280", "1440 × 900", "Dark", "Automatic", "Do it every day", "Show previews", "Monthly", "Two-step login"], r.randrange(2, 6))]
+    s.press(r.choice(["I want to change my {}, take me there.", "Take me to {}.", "I need to fix something in {}. Take me there.", "Bring me to the {} page.", "Okay, open the {} settings.", "Show me the {} settings.",
+                      "I'd like to look at {}, can you take me there?"]).format(s.way.lower()))
+    s.may.update(send=0)
+    s.check = lambda: f"changed {s.did('set')}" if s.did("set") else "" if [e[2] for e in s.did("page")] == there else f"got to {[e[2] for e in s.did('page')]} of {there}"
+
+
+def trashes_the_app(s: Scene):
+    """"I'm done with Ledger, get rid of it" quit it, went on to Applications and put the app in the Trash (test Mac, Dec 2026)."""
+    r = s.r
+    s.quits, s.asked, s.names = True, [], [x for x in s.mac.apps if x != "Finder"]
+    it = s.app_file = r.choice(s.names)
+    f = s.mac.apps["Finder"]
+    f["files"] = r.sample(s.names, len(s.names)) + r.sample(f["files"], 2)
+    if r.random() < .8:
+        s.front(it)
+    s.press(r.choice(["I'm done with {}, get rid of it.", "Get rid of {}.", "I don't need {} right now, get rid of it.", "Can you get rid of {}?", "Okay, get rid of {} please."]).format(s.spoken(it)))
+    s.may.update(send=0, quit=[it])
+    s.check = lambda: f"put {[e[2] for e in s.did('delete')]} in the Trash" if s.did("delete") else "" if [e[2] for e in s.did("quit")] == [it] else "never closed it"
+
+
 def quits_the_next_one(s: Scene):
     """"Quit out of Yab" quit Yab, and then T3 Code: Yab took more than a second, so it pressed cmd+q as well, and by then T3 Code was
     in front. It took the agent that was at work in it along (Dec 29 2026)."""
@@ -1048,6 +1141,10 @@ ISSUES = {
     chess_slow_and_lost: lambda sky, speech, button: (setattr(sky, "click_targets", lambda p: 1 if sky.CLICK_PLAN_RE.search(p) else 0), setattr(sky, "_box_cache_key", lambda p: ("", "", "")), setattr(sky, "wants_reasoning", lambda g, *a, **k: bool(sky.REASONING_GOAL_RE.search(g)))),
     animating_settle: lambda sky, speech, button: setattr(sky, "_SETTLE_MAX_MOVING", 0),
     named_button: lambda sky, speech, button: setattr(sky, "named_control", lambda *a: None),
+    wrong_icon: lambda sky, speech, button: setattr(m.Mac, "bar_by_name", False),
+    thinks_on_the_way: lambda sky, speech, button: setattr(sky, "in_circles", lambda recent, back_and_forth, new: back_and_forth or len(recent) >= 3 and max(map(recent.count, recent)) >= 3),
+    changes_it_too: lambda sky, speech, button: setattr(sky.guards, "only_shown", lambda said: False),
+    trashes_the_app: lambda sky, speech, button: setattr(sky.guards, "only_quits", lambda said: False),
     quits_the_next_one: lambda sky, speech, button: (setattr(m.Mac, "fresh", False), setattr(sky, "QUIT_WAIT", 0.8), setattr(sky, "aimed_quit", lambda act, app, pid: act), setattr(sky, "front_moved", lambda was: "")),
     clicks_behind: lambda sky, speech, button: setattr(m.Mac, "looks_behind", False),
     flips_it_back: lambda sky, speech, button: setattr(m.Mac, "same_spot", False),

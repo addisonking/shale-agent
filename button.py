@@ -9,6 +9,7 @@ import time
 
 import backend
 import guard as guards
+import pointer
 import sky
 import speech
 
@@ -96,6 +97,7 @@ class Button:
                 continue
             self.feed(m)
         sky.STOP_EVENT.set()
+        pointer.settle()
         backend.quit_all()  # os._exit skips atexit
         os._exit(0)
 
