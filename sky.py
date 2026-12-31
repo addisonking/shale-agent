@@ -65,7 +65,7 @@ Actions:
 - {"type": "open_app", "name": "Calculator"}
 - {"type": "close_window", "app": "Preview"}  (closes a window cleanly; omit "app" for front window; "minimize": true to minimize; not for a single tab)
 - {"type": "quit_app", "name": "Preview"}  (quits a running app cleanly without opening it; ONLY for apps the user named to close/quit; add "force": true only if they said force quit)
-- {"type": "click_menubar", "app": "Shale"}  (clicks an app's menu bar status icon directly; optional "index": 1 for a second icon)
+- {"type": "click_menubar", "app": "Shale"}  (clicks a menu bar status icon directly, by the app's name or its own, like "Battery"; optional "index": 1 for a second icon)
 - {"type": "open_url", "url": "https://x.com"}  (optional "app" for a specific browser, omit for default browser; or a local path like "~/Downloads" to show it in Finder; a file ends up selected, cmd+o opens it)
 - {"type": "think"}  (alone, to get a careful Plan before acting)
 - {"type": "done", "message": "<=15 words answer"}
@@ -1049,6 +1049,8 @@ def menubar_points(app_name: str) -> list[tuple[float, float, str]]:
     """[(x, y, label)] of `app_name`'s menu bar status icons, putting our own parent Shale instance first."""
     if not re.sub(r"[^a-z0-9]+", "", app_name.lower()):
         return []
+    if one := controls.icon(app_name, controls.icons()):  # macOS's own have no app: "Wi-Fi", "Battery"
+        return [(one.x, one.y, one.name)]
     ppid = os.getppid()
     hits: list[tuple[int, float, float, str]] = []
     for a in Cocoa.NSWorkspace.sharedWorkspace().runningApplications():
@@ -2927,20 +2929,29 @@ def _wrong_panel_control(panel: str, on: str, real: str) -> bool:
     return bool(names and not names.intersection(re.findall(r"\w+", f"{panel} {on}".lower())))
 
 
+_IN_BAR = re.compile(r"\bmenu ?bar\b|\bstatus (?:icon|item)s?\b", re.I)
+_ICON = re.compile(_IN_BAR.pattern + r"|\bicons?\b", re.I)
+
+
 def named_control(goal: str, panel: str, frame: tuple[float, float, float, float]) -> tuple[dict[str, Any], bool] | None:
     """(a click on the one control they can mean, whether that is all they want), from its name alone. None: have the model look."""
     said = None if panel else controls.asked(_LEAD_IN.sub("", goal.strip().rstrip("?")))
     if not (panel and _PANEL.search(panel)) and not said or player.wanted(goal):
         return None
-    if said and not said[1] and apps_named(goal):  # "open Notes" is about the app
+    in_bar = bool(said and _IN_BAR.search(goal))
+    if said and not said[1] and not in_bar and apps_named(goal):  # "open Notes" is about the app
         return None
     app = _front()
     pid = int(app.processIdentifier()) if app else -1
-    if pid in _host_pids():
+    ours = pid in _host_pids()  # nothing in the window the command was typed in, but the menu bar is anyone's
+    if ours and not (said and _ICON.search(goal)):
         return None
     is_panel = lambda name: bool(_PANEL.search(name))
-    there = controls.on_screen(pid, is_panel if panel else lambda name: controls.called(name) == said[0], label_at)
+    there = [] if ours or in_bar else controls.on_screen(pid, is_panel if panel else lambda name: controls.called(name) == said[0], label_at)
     one = controls.panel(panel, there, is_panel) if panel else controls.named(said[0], there)
+    if not there and said and _ICON.search(goal):
+        one = controls.icon(said[0], controls.icons())
+        said = said[0], True  # "open screen mirroring from the menu bar" is that one click too. The model didn't take its small, empty menu for it: 31 s
     # sending, deleting, stopping and putting away need more thought than a name
     if not one or guards.label_kind(guards.ButtonLabel(one.name)) or guards.stops(one.name) or guards.puts_away(one.name) or presses_back(one.name, set(), goal):
         return None
@@ -3710,6 +3721,8 @@ def run_task(
         if not os.environ.get("SKY_DRY"):
             if bg_apps := running_apps_without_window(windows):
                 user_text += f"\nRunning apps with no open window (use click_menubar for menu-bar icons, quit_app to quit named ones): {', '.join(bg_apps)}"
+        if _ICON.search(goal) and (bar := controls.icons()):
+            user_text += f"\nMenu bar icons by name, left to right (click them with click_menubar, by that name): {', '.join(i.name for i in bar)}"
         if _SHELL_FOR_SHALE.search(goal) and _SHALE_CLUES.search(goal) and not _TERM_CLUES.search(goal) and is_running("Shale"):
             user_text += '\nNote: voice dictation often hears "Shale" (this menu-bar app) as "shell" — they likely mean Shale (use click_menubar "Shale"), not Terminal.'
         ctx_app = os_ctx[5:].split(" | ")[0] if os_ctx.startswith("App: ") else ""
@@ -4110,8 +4123,12 @@ def run_task(
                 aimed_at = act.get("x"), act.get("y")
                 if float(act.get("y", 0)) < 40:
                     on_txt = str(act.get("on") or "")
-                    if spot := menu_point(on_txt):
+                    if found:
+                        pass  # that came by its name
+                    elif spot := menu_point(on_txt):
                         act["x"], act["y"] = (spot[0] - ox) / sw * 1000, (spot[1] - oy) / sh * 1000
+                    elif float(act.get("x", 0)) > 400 and (icon := controls.icon(on_txt or thought_of(raw), controls.icons())):
+                        act["x"], act["y"], act["on"] = (icon.x - ox) / sw * 1000, (icon.y - oy) / sh * 1000, icon.name
                     elif float(act.get("x", 0)) > 400 and (mb_apps := apps_named(on_txt)) and (pts := menubar_points(mb_apps[0])):
                         act["x"], act["y"] = (pts[0][0] - ox) / sw * 1000, (pts[0][1] - oy) / sh * 1000
                 x, y = float(act.get("x", 0)), float(act.get("y", 0))

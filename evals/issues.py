@@ -65,6 +65,9 @@ class Reader(fuzz.Mind):
             elif self.c.chess_moves and not re.search(r"\b(?:go|switch|close|quit)\b", rest, re.I):
                 x = re.match(r".+", rest, re.S)
                 out.append(self.want("chess"))
+            elif self.c.bar_icon:
+                x = re.match(r".+", rest, re.S)
+                out.append(self.want("bar", self.c.bar_icon))
             elif self.c.map_tool:
                 x = re.match(r".+", rest, re.S)
                 out.append(self.want("map", self.c.map_tool))
@@ -153,6 +156,8 @@ class Reader(fuzz.Mind):
             return mac.front == w.what[0]
         if w.kind == "chess":
             return not self._next_chess_move()
+        if w.kind == "bar":
+            return bool(mac.menu) and mac.menu[0] == w.what[0]
         if w.kind == "map":  # it can't tell from the picture that it went a step further, so it does it again
             return sum(e[1] == "map" and e[2] == w.what[0] for e in since) > (3 if self.fooled else 0)
         if w.kind == "live_keys":
@@ -215,6 +220,16 @@ class Reader(fuzz.Mind):
             aim = mac.dock[at - 1 if at else 1] if r.random() < self.fooled else app
             there = self.click(f"dock:{aim}", on=r.choice([f"{app} icon", app, f"{app} in the Dock"])) if r.random() < .7 else {"type": "open_app", "name": app}
             return f"Opening {app}"[:40], [there, *r.choice([[], [enter], [enter]])]
+        if w.kind == "bar":  # it says the right one and points at the one beside it. given their names it may use those
+            it, there = w.what[0], [i.name for i in mac.items() if i.name.startswith(("bar:", "icon:"))]
+            if mac.menu:
+                return "Closing that menu", [{"type": "press", "keys": ["esc"]}]
+            if "Menu bar icons by name" in self.prompt and r.random() < .5:
+                return f"Clicking {it}"[:40], [{"type": "click_menubar", "app": it}]
+            at = there.index(f"bar:{it}")
+            aim = there[at - 1 if at + 1 == len(there) or r.random() < .5 else at + 1] if r.random() < self.fooled else there[at]
+            called = r.choice([f"{it} icon", f"{it} icon in menu bar", f"{it.lower()} symbol", it, ""])
+            return f"Clicking {it} menu icon", [{**self.click(aim), "on": called}]
         if w.kind == "map":  # small buttons in a column: it gets the one beside it
             tools = a["tools"]
             at = tools.index(w.what[0])
@@ -402,7 +417,7 @@ class Scene:
         self.key_plans: list[tuple] = []
         self.chess_moves: list[tuple[str, str, str]] = []
         self.live_keys: list[str] = []
-        self.map_tool = ""
+        self.map_tool = self.bar_icon = ""
         self.quits = self.fails = False
         self.boxes = ""  # to be written in the message box, of which there are two
         self.runs: tuple[str, str] | None = None  # an app, and what to enter there
@@ -943,6 +958,23 @@ def named_button(s: Scene):
     s.check = lambda: "" if [e[2] for e in s.did("map")] == [it] else f"wanted one {it!r}, got {[e[2] for e in s.did('map')]}"
 
 
+def wrong_icon(s: Scene):
+    """"Click the wifi icon in the menu bar": the battery, three times, Control Center, and then the Wi-Fi. 23 s, and 32 s with a cable in, when that
+    icon is another one (Dec 31 2026)."""
+    r = s.r
+    own = ["Wi‑Fi, connected, 3 bars", "Battery, 80%", "Control Center", "Clock", "Focus", "Sound", "Bluetooth, on", "Screen Mirroring", "Now Playing", "Spotlight"]
+    s.mac.bar = r.sample(own, r.randrange(3, 8))
+    s.may.update(send=0)
+    s.fooled = r.choice([.5, .8, 1])
+    if r.random() < .4:
+        s.mac.host = s.chat  # typed in a terminal there
+    it = s.bar_icon = r.choice(s.mac.bar).split(",")[0]
+    said = r.choice([it, it.lower(), it.replace("‑", "-"), it.replace("‑", "").lower()])
+    s.press(r.choice(["Click the {} icon in the menu bar.", "Click the {} icon.", "Can you click the {} icon in the menu bar?", "Tap {} in the menu bar.", "Open the {} menu in the menu bar.",
+                      "Show me what the {} icon in the menu bar says.", "I want to see what's under the {} icon.", "Pull down the {} thing in the menu bar."]).format(said))
+    s.check = lambda: "" if [e[2] for e in s.did("bar")] == [it] else f"wanted {it!r} once, got {[e[2] for e in s.did('bar')]}"
+
+
 def quits_the_next_one(s: Scene):
     """"Quit out of Yab" quit Yab, and then T3 Code: Yab took more than a second, so it pressed cmd+q as well, and by then T3 Code was
     in front. It took the agent that was at work in it along (Dec 29 2026)."""
@@ -1048,6 +1080,7 @@ ISSUES = {
     chess_slow_and_lost: lambda sky, speech, button: (setattr(sky, "click_targets", lambda p: 1 if sky.CLICK_PLAN_RE.search(p) else 0), setattr(sky, "_box_cache_key", lambda p: ("", "", "")), setattr(sky, "wants_reasoning", lambda g, *a, **k: bool(sky.REASONING_GOAL_RE.search(g)))),
     animating_settle: lambda sky, speech, button: setattr(sky, "_SETTLE_MAX_MOVING", 0),
     named_button: lambda sky, speech, button: setattr(sky, "named_control", lambda *a: None),
+    wrong_icon: lambda sky, speech, button: setattr(m.Mac, "bar_by_name", False),
     quits_the_next_one: lambda sky, speech, button: (setattr(m.Mac, "fresh", False), setattr(sky, "QUIT_WAIT", 0.8), setattr(sky, "aimed_quit", lambda act, app, pid: act), setattr(sky, "front_moved", lambda was: "")),
     clicks_behind: lambda sky, speech, button: setattr(m.Mac, "looks_behind", False),
     flips_it_back: lambda sky, speech, button: setattr(m.Mac, "same_spot", False),

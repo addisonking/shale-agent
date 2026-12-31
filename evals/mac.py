@@ -309,6 +309,9 @@ class Mac:
             out.append(Item("note", "", "AXGroup", 1080, 40, 340, 80, self.click_note, self.note))
         for i, name in enumerate(self.icons):
             out.append(Item(f"icon:{name}", name, "AXMenuBarItem", 1360 - 40 * i, 0, 30, 28, lambda n=name: self.drop(n, ["Settings…", "What's New", f"Quit {n}"])))
+        for i, name in enumerate(getattr(self, "bar", [])):  # macOS's own: what they show is in the name
+            short = name.split(",")[0]
+            out.append(Item(f"bar:{short}", name, "AXMenuBarItem", 1360 - 40 * (len(self.icons) + i), 0, 30, 28, lambda n=short: (self.did("bar", n), self.drop(n, [f"{n} Settings…"]))))
         out.append(Item("appmenu", self.front, "AXMenuBarItem", 40, 0, 90, 28, lambda: self.drop(self.front, ["About", "Settings…", f"Quit {self.front}"])))
         a, kind = self.app, self.app["kind"]
         if not a["windows"]:
@@ -559,6 +562,16 @@ def install(sky, button, mac: Mac, clock: Clock, mind, hands_lag) -> None:
             mac.close_window(hit[0][1])
         return f"{'minimized' if minimize else 'closed'} {hit[0][1]} window"
 
+    def bar():
+        """As controls.icons reads it off the real one."""
+        first = [(i, i.label.split(",")[0]) for i in mac.items() if i.name.startswith(("icon:", "bar:"))]
+        return [sky.controls.Icon(n, i.x + 5, i.y + 5, frozenset([sky.controls._key(n)])) for i, n in first][::-1]
+
+    def menubar_points(name):
+        if hasattr(sky.controls, "icon") and (one := sky.controls.icon(name, sky.controls.icons())):
+            return [(one.x, one.y, one.name)]
+        return [(i.x + 5, i.y + 5, i.label) for i in mac.items() if i.name.startswith("icon:") and sky._app_matches(i.label, name)]
+
     def execute(act, sw, sh, ox, oy, steer_event=None):
         t = str(act.get("type", "")).lower()
         if t in ("done", "answer"):
@@ -602,11 +615,11 @@ def install(sky, button, mac: Mac, clock: Clock, mind, hands_lag) -> None:
         if t == "close_window":
             return False, close_window(str(act.get("app") or act.get("name") or ""), bool(act.get("minimize")), int(act.get("_pid") or 0))
         if t == "click_menubar":
-            hit = next((i for i in mac.items() if i.name.startswith("icon:") and sky._app_matches(i.label, str(act.get("app") or ""))), None)
+            hit = next(iter(menubar_points(str(act.get("app") or ""))), None)
             if not hit:
                 return False, f"error: no menu bar icon found for {act.get('app')}"
-            mac.click(hit.x + 5, hit.y + 5)
-            return False, f"click_menubar({act.get('app')}, {hit.x:.0f},14)"
+            mac.click(*hit[:2])
+            return False, f"click_menubar({act.get('app')}, {hit[0]:.0f},14)"
         if t == "wait":
             clock.sleep(min(5.0, float(act.get("seconds", 0.5))))
             return False, "wait(1.00s)"
@@ -630,9 +643,9 @@ def install(sky, button, mac: Mac, clock: Clock, mind, hands_lag) -> None:
         is_running=lambda a: a in mac.apps, front_pid=lambda: mac.ids.get(mac.front, 99), has_window=lambda pid: any(mac.ids.get(a) == pid and x["windows"] for a, x in mac.apps.items()),
         still_open=lambda pid, had: any(mac.ids.get(a) == pid and (x["windows"] or not had) for a, x in mac.apps.items()), _scan_apps=lambda: [(n, n) for n in dict.fromkeys(names)], _browser_apps=lambda: {mac.browser},
         _BROWSERS={mac.browser}, label_at=label_at, menu_point=lambda n: None, closes_window_at=closes_window_at, _window_pids_for=pids,
-        menubar_points=lambda n: [(i.x + 5, i.y + 5, i.label) for i in mac.items() if i.name.startswith("icon:") and sky._app_matches(i.label, n)],
+        menubar_points=menubar_points,
         in_text=lambda: bool(mac.focus), enter_sends=lambda: mac.focus == "box", system_prompt=lambda: bool(mac.asking) and mac.system, HOST_NAME=getattr(mac, "host", ""),
-        _host_pids=lambda: {mac.ids[mac.host]} if getattr(mac, "host", "") else set(), _owner_pid_at=lambda x, y: mac.ids.get(mac.front, 99) if getattr(mac, "host", "") else -1,
+        _host_pids=lambda: {mac.ids[mac.host]} if getattr(mac, "host", "") else set(), _owner_pid_at=lambda x, y: mac.ids.get(mac.front, 99) if getattr(mac, "host", "") and y >= 28 else -1,
         windowless_front=lambda: "" if mac.app["windows"] else f"{mac.front} has no open window",
         selected_files=lambda: [mac.app["files"][mac.app["on"]]] if mac.app["kind"] == FINDER and mac.app["on"] is not None and mac.app["files"] else [],
         open_app=lambda n: (clock.sleep(0.3), mac.launch(n))[1], exec_action=execute, wait_title_settle=lambda *a, **k: clock.sleep(0.1),
@@ -648,6 +661,8 @@ def install(sky, button, mac: Mac, clock: Clock, mind, hands_lag) -> None:
     if hasattr(sky, "controls"):
         sky.controls.on_screen = lambda pid, wanted, label_at: [sky.controls.Control(i.label, i.x + i.w / 2, i.y + i.h / 2) for i in mac.items() if i.label and wanted(i.label)
                                                                 and i.role in ("AXButton", "AXLink", "AXMenuButton", "AXPopUpButton", "AXToggle") and mac.hit(i.x + i.w / 2, i.y + i.h / 2).name == i.name]
+        if hasattr(sky.controls, "icon"):
+            sky.controls.icons = bar if getattr(mac, "bar_by_name", True) else list
     if player := getattr(sky, "player", None):
         def button(_=None):
             it = next((i for i in mac.items() if i.name == "player"), None)
