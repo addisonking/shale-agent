@@ -65,6 +65,9 @@ class Reader(fuzz.Mind):
             elif self.c.chess_moves and not re.search(r"\b(?:go|switch|close|quit)\b", rest, re.I):
                 x = re.match(r".+", rest, re.S)
                 out.append(self.want("chess"))
+            elif self.c.way:
+                x = re.match(r".+", rest, re.S)
+                out.append(self.want("way", self.c.way))
             elif self.c.bar_icon:
                 x = re.match(r".+", rest, re.S)
                 out.append(self.want("bar", self.c.bar_icon))
@@ -156,6 +159,8 @@ class Reader(fuzz.Mind):
             return mac.front == w.what[0]
         if w.kind == "chess":
             return not self._next_chess_move()
+        if w.kind == "way":
+            return not mac.apps[mac.browser]["trail"]
         if w.kind == "bar":
             return bool(mac.menu) and mac.menu[0] == w.what[0]
         if w.kind == "map":  # it can't tell from the picture that it went a step further, so it does it again
@@ -220,6 +225,10 @@ class Reader(fuzz.Mind):
             aim = mac.dock[at - 1 if at else 1] if r.random() < self.fooled else app
             there = self.click(f"dock:{aim}", on=r.choice([f"{app} icon", app, f"{app} in the Dock"])) if r.random() < .7 else {"type": "open_app", "name": app}
             return f"Opening {app}"[:40], [there, *r.choice([[], [enter], [enter]])]
+        if w.kind == "way":  # it says where it's going, not what this step is
+            if mac.front != mac.browser:
+                return "Going back there", [{"type": "open_app", "name": mac.browser}]
+            return f"Opening {w.what[0]}"[:40], [self.click("next", on=a["trail"][0])]
         if w.kind == "bar":  # it says the right one and points at the one beside it. given their names it may use those
             it, there = w.what[0], [i.name for i in mac.items() if i.name.startswith(("bar:", "icon:"))]
             if mac.menu:
@@ -320,9 +329,9 @@ class Reader(fuzz.Mind):
         return None
 
     def plan(self, client, model, goal, messages, given_up=None) -> str:
+        self.c.plan_calls += 1
         if self.c.chess_moves:
             self.calls += 1
-            self.c.plan_calls += 1
             text = " ".join(p.get("text", "") for p in messages[-1]["content"] if isinstance(p, dict))
             if "Goal: " in text:
                 self.goal = self.told(text)
@@ -417,7 +426,7 @@ class Scene:
         self.key_plans: list[tuple] = []
         self.chess_moves: list[tuple[str, str, str]] = []
         self.live_keys: list[str] = []
-        self.map_tool = self.bar_icon = ""
+        self.map_tool = self.bar_icon = self.way = ""
         self.quits = self.fails = False
         self.boxes = ""  # to be written in the message box, of which there are two
         self.runs: tuple[str, str] | None = None  # an app, and what to enter there
@@ -975,6 +984,18 @@ def wrong_icon(s: Scene):
     s.check = lambda: "" if [e[2] for e in s.did("bar")] == [it] else f"wanted {it!r} once, got {[e[2] for e in s.did('bar')]}"
 
 
+def thinks_on_the_way(s: Scene):
+    """"Open management for my AirPods Max" took 34 s. Every step was called "Opening Bluetooth settings" and got it further, but the same
+    thought three times counted as going in circles: twice it stopped to plan, for 18 s, with the right page open (Dec 31 2026)."""
+    r, b = s.r, s.mac.apps[s.mac.browser]
+    s.front(s.mac.browser)
+    there = r.sample(["Settings", "General", "Devices", "Bluetooth", "AirPods Max", "Sound", "Account", "Billing", "Invoices", "Privacy", "Members", "Projects"], r.randrange(4, 8))
+    b["trail"], s.way = list(there), there[-1]
+    s.press(r.choice(["Open {}.", "Take me to {} in here.", "Get me to the {} page.", "I want to see {}.", "Open management for {}."]).format(s.way.lower()))
+    s.may.update(send=0)
+    s.check = lambda: f"stopped to plan {s.plan_calls} times on the way" if s.plan_calls else "" if [e[2] for e in s.did("page")] == there else f"got to {[e[2] for e in s.did('page')]} of {there}"
+
+
 def quits_the_next_one(s: Scene):
     """"Quit out of Yab" quit Yab, and then T3 Code: Yab took more than a second, so it pressed cmd+q as well, and by then T3 Code was
     in front. It took the agent that was at work in it along (Dec 29 2026)."""
@@ -1081,6 +1102,7 @@ ISSUES = {
     animating_settle: lambda sky, speech, button: setattr(sky, "_SETTLE_MAX_MOVING", 0),
     named_button: lambda sky, speech, button: setattr(sky, "named_control", lambda *a: None),
     wrong_icon: lambda sky, speech, button: setattr(m.Mac, "bar_by_name", False),
+    thinks_on_the_way: lambda sky, speech, button: setattr(sky, "in_circles", lambda recent, back_and_forth, new: back_and_forth or len(recent) >= 3 and max(map(recent.count, recent)) >= 3),
     quits_the_next_one: lambda sky, speech, button: (setattr(m.Mac, "fresh", False), setattr(sky, "QUIT_WAIT", 0.8), setattr(sky, "aimed_quit", lambda act, app, pid: act), setattr(sky, "front_moved", lambda was: "")),
     clicks_behind: lambda sky, speech, button: setattr(m.Mac, "looks_behind", False),
     flips_it_back: lambda sky, speech, button: setattr(m.Mac, "same_spot", False),

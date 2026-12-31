@@ -319,6 +319,8 @@ class Mac:
         out.append(Item("red", "", "AXCloseButton", 14, 42, 14, 14, self.close_window))
         if kind in (CHAT, BROWSER):
             out.append(Item("back", "Back" if kind == BROWSER else "Go back", "AXButton", 196, 44 if kind == CHAT else 4, 26, 22, lambda: self.did("back", self.front)))
+        if a.get("trail"):  # what's asked for is a few pages further
+            out.append(Item("next", a["trail"][0], "AXLink", 300, 300, 240, 40, lambda: (a["tabs"].__setitem__(a["on"], a["trail"].pop(0)), self.did("page", a["tabs"][a["on"]]))))
         if kind == BROWSER:
             out.append(Item("forward", "Forward", "AXButton", 224, 4, 26, 22, lambda: self.did("forward", self.front)))
         if kind == CHAT:

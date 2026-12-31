@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import base64
 import fcntl
+import functools
 import json
 import os
+import plistlib
 import queue
 import re
 import subprocess
@@ -15,6 +17,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
+from urllib.parse import unquote
 
 import Cocoa
 import httpx
@@ -66,7 +69,7 @@ Actions:
 - {"type": "close_window", "app": "Preview"}  (closes a window cleanly; omit "app" for front window; "minimize": true to minimize; not for a single tab)
 - {"type": "quit_app", "name": "Preview"}  (quits a running app cleanly without opening it; ONLY for apps the user named to close/quit; add "force": true only if they said force quit)
 - {"type": "click_menubar", "app": "Shale"}  (clicks a menu bar status icon directly, by the app's name or its own, like "Battery"; optional "index": 1 for a second icon)
-- {"type": "open_url", "url": "https://x.com"}  (optional "app" for a specific browser, omit for default browser; or a local path like "~/Downloads" to show it in Finder; a file ends up selected, cmd+o opens it)
+- {"type": "open_url", "url": "https://x.com"}  (optional "app" for a specific browser, omit for default browser; or a local path like "~/Downloads" to show it in Finder; a file ends up selected, cmd+o opens it; or a page of System Settings by name, like "x-apple.systempreferences:Bluetooth")
 - {"type": "think"}  (alone, to get a careful Plan before acting)
 - {"type": "done", "message": "<=15 words answer"}
 
@@ -1434,9 +1437,69 @@ def open_path(path: str) -> str:
     return f"went to {short} in Finder (title: {_front_title()[:50]!r})"
 
 
+_SETTINGS = "x-apple.systempreferences:"
+_page_key = lambda name: re.sub(r"settings|preferences?|prefs|extension|ext$|pane|macos|[^a-z0-9]", "", name.lower()).rstrip("s")  # noqa: E731
+_ASKS_SETTINGS = re.compile(r"^(?:open(?: up)?|go(?: over)? to|bring up|pull up|show me|take me to)\s+(?:the\s+|my\s+)?(?:mac'?s?\s+|system\s+)?(.+?)\s+(?:settings|preferences)(?:\s+(?:page|pane|panel))?$", re.I)
+# many apps have a page called that as well: which one is for the model to see
+_ANY_APPS = set(map(_page_key, ("general", "about", "appearance", "keyboard", "notifications", "privacy", "privacy & security", "storage", "sharing", "accessibility", "profiles", "family", "home",
+                                "users", "wallet", "focus", "language", "account", "desktop", "network", "sound", "siri", "spotlight")))
+
+
+@functools.cache
+def _settings_pages() -> list[tuple[str, frozenset[str], frozenset[str], frozenset[str]]]:
+    """(what macOS calls it, that and its older ids, its names, its older names) for every page in System Settings."""
+    out = []
+    for p in Path("/System/Library/ExtensionKit/Extensions").glob("*.appex"):
+        try:
+            info = plistlib.loads((p / "Contents/Info.plist").read_bytes())
+            about = info.get("EXAppExtensionAttributes") or {}
+            if about.get("EXExtensionPointIdentifier") != "com.apple.Settings.extension.ui":
+                continue
+            old = (about.get("SettingsExtensionAttributes") or {}).get("legacyBundleIdentifier") or []
+            ids = [info["CFBundleIdentifier"], *([old] if isinstance(old, str) else old)]
+            tail = lambda i: i.removesuffix(".extension").rpartition(".")[2]
+            now, once = ([_page_key(n) for n in names] for names in ((p.stem, info.get("CFBundleDisplayName") or "", tail(ids[0])), map(tail, ids[1:])))
+            out.append((ids[0], frozenset(i.lower() for i in ids), frozenset(now) - {""}, frozenset(once) - {""}))
+        except Exception:  # one of Apple's isn't well-formed
+            continue
+    return out
+
+
+def settings_page(want: str) -> str:
+    """macOS's own id for a page, from that, an older one, one that's nearly right, or only its name. "" if it isn't clearly one."""
+    pages = _settings_pages()
+    key = _page_key(want.removesuffix(".extension").rpartition(".")[2])
+    for hits in ([p for p in pages if want.lower() == p[0].lower()], [p for p in pages if want.lower() in p[1]], [p for p in pages if key in p[2]], [p for p in pages if key in p[3]]):
+        if len(hits) == 1:
+            return hits[0][0]
+    return ""
+
+
+def settings_asked(goal: str) -> tuple[str, bool] | None:
+    """(page, is that all of it) when it begins with opening one that only System Settings has. Like app_to_open, that needs no look."""
+    goal = _LEAD_IN.sub("", goal)
+    first = speech.first_part(goal)
+    m = _ASKS_SETTINGS.match(first.strip(" .?!"))
+    if not m or not settings_page(m[1]) or _page_key(m[1]) in _ANY_APPS and not re.search(r"\b(?:system|mac'?s?)\s", first, re.I):
+        return None
+    return m[1], speech.same(first, goal)
+
+
+def open_settings(want: str) -> str:
+    """A page in System Settings. With "https://" in front of it this opened a broken page in the browser, and then again (Dec 31 2026)."""
+    want, mark, part = unquote(want).strip("/ ").partition("?")
+    page = settings_page(want)
+    prev = _front_title()
+    subprocess.run(["open", _SETTINGS + page + (mark + part if page else "")], check=False)
+    wait_title_settle(prev)
+    return f"opened System Settings at {_front_title()[:50] or want!r}" if page else f"opened System Settings, it has no page called {want!r}"
+
+
 def open_url(url: str, app: str = "") -> str:
     if url.startswith(("/", "~", "file://")):
         return open_path(url.removeprefix("file://"))
+    if m := re.match(rf"^(?:https?://)?{re.escape(_SETTINGS)}(?://)?(.*)", url.strip(), re.I):
+        return open_settings(m[1])
     if not re.match(r"^https?://", url, re.I):
         url = "https://" + url
     cmd = ["open"]
@@ -2868,6 +2931,12 @@ def moving(capturer, at: tuple[float, float] = (500, 420), apart: float = 0.4) -
     return click_changed(first, capturer.capture()[0], *at, r=300)
 
 
+def in_circles(recent: list[str], oscillating: bool, somewhere_new: bool) -> bool:
+    """The same thought three times, or back and forth. Not when that just got it to a window it hadn't been in: three steps called "Opening
+    Bluetooth settings" were getting there, and stopping to plan took 18 of the 34 s (Dec 31 2026)."""
+    return not somewhere_new and (oscillating or len(recent) >= 3 and max(recent.count(t) for t in recent) >= 3)
+
+
 def _alternating(items: list[str]) -> bool:
     return len(items) == 4 and items[0] != items[1] and items[:2] == items[2:]
 
@@ -3315,6 +3384,7 @@ def run_task(
     tried_note = ""  # a notification it couldn't close by itself
     first_half = ""  # what was said before a quick re-press
     claim = ""  # it said "done" along with its last actions: check that next instead of asking again
+    windows_seen: set[str] = set()
     stuck = 0  # consecutive steps that changed nothing; at 2 the reasoning planner takes the next step
     pending_effect: int | None = None  # index in steps of the last executed step, until its effect is noted
     cut_short = False  # they went on talking in the middle of it: what it didn't get to says nothing about what it did
@@ -3517,18 +3587,19 @@ def run_task(
                 goal, before, settled = before.split(" | ")[-1], " | ".join(before.split(" | ")[:-1]), None
                 panel = _panel_request(goal)
 
-        if (opens := app_to_open(goal, open_windows())) and opens[0] not in opened:
+        page = settings_asked(goal) if LIVE else None  # evals have no System Settings of their own
+        if (opens := page and (f"{page[0]} settings", page[1]) or app_to_open(goal, open_windows())) and opens[0] not in opened:
             app, all_of_it = opens
             opened.add(app)
             t_open = time.perf_counter()
             if on_step:
                 on_step(f"Opening {app}")
-            note = open_app(app)
-            if _said_name(front_app()) == _said_name(app):  # "pending focus" may never come
+            note = open_settings(page[0]) if page else open_app(app)
+            if page or _said_name(front_app()) == _said_name(app):  # "pending focus" may never come
                 focus_kept.meant()
             print(f"        [{note}, {(time.perf_counter() - t_open) * 1000:.0f}ms, no model]", flush=True)
             _log(event="opened", app=app, note=note, ms=round((time.perf_counter() - t_open) * 1000))
-            as_said = _said_name(app) in " ".join(re.findall(r"[a-z0-9]+", goal.lower()))
+            as_said = page or _said_name(app) in " ".join(re.findall(r"[a-z0-9]+", goal.lower()))
             steps.append(f"{turn}. Opening {app} -> {note}" + ("" if as_said else ". That is the app they meant, the name was misheard"))
             settled = None
             if all_of_it and not before and not note.startswith("error"):
@@ -3611,6 +3682,8 @@ def run_task(
             a_little = missed and not guard.gone and small_change(prev_jpeg, jpeg, prev_clicks)  # after a send nothing gets softened
             was_there = spot_before(prev_jpeg, jpeg, *prev_clicks[-1]) if missed and not guard.gone else b""
             window, _, focus = current.partition(" | Focused: ")
+            somewhere_new = window not in windows_seen
+            windows_seen |= {window, previous.partition(" | Focused: ")[0]}
             same_window = window == previous.partition(" | Focused: ")[0]
             much = pending_panel and same_window and _layout_changed(prev_jpeg, jpeg)
             # in dark mode a sparse panel comes and goes with hardly a change in brightness: any change is worth a look
@@ -3688,7 +3761,7 @@ def run_task(
             # to the starting frame after just two steps (even if the clicks drifted).
             oscillating = _alternating(recent_actions) or _alternating(recent) or (
                 not cut_short and bool(prev2_jpeg) and same_screen(prev2_jpeg, jpeg) and not same_screen(prev_jpeg, jpeg))
-            if oscillating or (len(recent) >= 3 and max(recent.count(t) for t in recent) >= 3):
+            if in_circles(recent, oscillating, somewhere_new):
                 stuck = max(stuck, 2)
         # "settle this and go to the top one": once it's settled, only the rest is left to read
         user_text = f"Goal: {plainly(guards.without(goal, [v for v, _ in guard.away if guard.due_away(v) is None]) or goal)}\n"

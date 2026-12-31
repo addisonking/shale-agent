@@ -220,6 +220,15 @@ def test_dismissing_a_menu_is_not_closing_the_panel(session, monkeypatch):
     assert actions == [esc, RETRY] and session.result == ""
 
 
+def test_a_settings_page_needs_no_model(session, monkeypatch):
+    opened = []
+    monkeypatch.setattr(sky, "LIVE", True)
+    monkeypatch.setattr(sky, "settings_page", lambda want: "com.apple.BluetoothSettings")
+    monkeypatch.setattr(sky, "open_settings", lambda want: opened.append(want) or "opened System Settings at 'Bluetooth'")
+    _, actions = session([], [], "Open the bluetooth settings.")
+    assert opened == ["bluetooth"] and not actions and session.result == "Opened bluetooth settings"
+
+
 def test_correction_keeps_panel_target_and_skips_the_status_overlay(session, monkeypatch):
     history = [{"role": "system", "content": ""}]
     sky._remember(history, PANEL_GOAL, "Couldn't confirm the panel closed.")
