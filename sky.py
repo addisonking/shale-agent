@@ -1790,6 +1790,28 @@ def label_at(px: float, py: float) -> str:
     return ""
 
 
+def changes_something(px: float, py: float) -> bool:
+    """Is that a switch, a slider or a choice, and not a way to somewhere? In System Settings a list on the page is one too (a resolution, a
+    network), and what is in a menu that says what it's set to."""
+    try:
+        err, node = AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), px, py, None)
+        above = []
+        while err == 0 and node is not None and len(above) < 14:
+            role, sub = _ax(node, "AXRole"), _ax(node, "AXSubrole")
+            if role in ("AXSlider", "AXIncrementor") or role == "AXCheckBox" and sub != "AXToggleButton" or role == "AXRadioButton" and sub != "AXTabButton" and "AXTabGroup" != _ax(_ax(node, "AXParent"), "AXRole"):
+                return True
+            if role == "AXPopUpButton" and "AXMenuItem" in above:
+                return True
+            if role in ("AXWindow", "AXWebArea", "AXApplication"):
+                break
+            above.append(role)
+            err, node = AXUIElementCopyAttributeValue(node, "AXParent", None)
+        # the sidebar is a list as well, but only in one scroll area
+        return "AXRow" in above and above.count("AXScrollArea") > 1 and front_app() == "System Settings"
+    except Exception:
+        return False
+
+
 def in_dock(px: float, py: float) -> bool:
     try:
         err, node = AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), px, py, None)
@@ -3824,6 +3846,10 @@ def run_task(
                           + ": if it isn't in Open windows, it is a tab" + (f". open_app {browser} and look through its tabs." if look_first else f" in {browser}: click it."))
         if gone := sorted(a for a in closed if not windows_of(a)):
             user_text += f"\nClosed in this task, macOS confirms it: {', '.join(gone)}. Don't open it again to close it again."
+            if quit_ := [a for a in gone if guards.only_quits(goal) and not is_running(a)]:
+                user_text += f" Quitting {' and '.join(quit_)} is all that getting rid of it means: the app itself stays installed. If nothing else is left to do, emit done."
+        if guards.only_shown(goal) and not before:
+            user_text += "\nThey only want to be taken there, the rest they do themselves: once it's open, emit done. Click nothing on it that changes something."
         # names of installed apps in what was said (or it goes looking for "T3 Code" on the screen)
         matched_apps = [a for a in apps_named(goal) if a not in opened and a != front_app() and _said_name(a) not in sites and not (open_already and not is_running(a)) and not any(f"opened {a}" in s for s in steps)]
         if matched_apps:
@@ -4272,6 +4298,17 @@ def run_task(
                     notes.append("BLOCKED click: that stops what is running there, and they didn't ask for that. To send a message, type it and press return")
                     claim = ""
                     break
+                if guards.only_shown(goal) and not before and (spot := aimed(act, at)) and changes_something(*spot):
+                    guard.kept += 1
+                    if guard.kept > 2:
+                        final_msg = "It's open, the rest is yours"
+                        _log(event="done", turn=turn, msg=final_msg)
+                        _remember(base, goal, final_msg)
+                        return final_msg
+                    notes.append(f"BLOCKED click: {(real or on or 'that')[:40]!r} changes something, and they only want to be taken there. If it's open, emit done")
+                    _log(event="only_shown", turn=turn, action=act)
+                    claim = ""
+                    break
                 if presses_back(real or on, set(), goal):
                     notes.append(NOT_BACK)
                     claim = ""
@@ -4432,7 +4469,7 @@ def run_task(
                         times -= 1
                     act["repeat"] = times
             # while the sentence is still going, only things that are easy to take back. words wait for all the words
-            needs_final = panel or kind or closing or away or at in ("type", "close_window") or keys & {"w", "q", "return", "enter"}
+            needs_final = panel or kind or closing or away or at in ("type", "close_window") or keys & {"w", "q", "return", "enter"} or at in ("click", "double_click") and guards.only_wished(goal)
             if mid_sentence and needs_final:
                 if voice_monitor.is_speaking:
                     _say(event="waits")
@@ -4493,6 +4530,17 @@ def run_task(
                     break
                 yes = bool(asked) and guards.says_yes(goal)
                 said = guard.words("delete")
+                if app_itself := [f for f in files if not yes and guards.only_quits(said or goal) and (it := resolve_app(f)) and it[0].lower() == f.removesuffix(".app").lower()]:
+                    guard.held += 1
+                    if guard.held > 1:
+                        final_msg = f"Closed {app_itself[0]}" if not is_running(app_itself[0]) else f"Didn't delete {app_itself[0]}"
+                        _log(event="done", turn=turn, msg=final_msg)
+                        _remember(base, goal, final_msg)
+                        return final_msg
+                    notes.append(f"BLOCKED delete: that is the app {app_itself[0]} itself, and they only want it closed. quit_app does that. If it's closed already, emit done")
+                    _log(event="app_itself", turn=turn, action=act, files=files)
+                    claim = ""
+                    break
                 if yes or guard.asks("delete"):
                     verdict = guard.may_trash(files, said, goal, meant_doc or open_doc(), selected_before, asked)
                     if verdict and (verdict[0] == "ask" or guard.held > 1):

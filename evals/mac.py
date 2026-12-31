@@ -321,6 +321,8 @@ class Mac:
             out.append(Item("back", "Back" if kind == BROWSER else "Go back", "AXButton", 196, 44 if kind == CHAT else 4, 26, 22, lambda: self.did("back", self.front)))
         if a.get("trail"):  # what's asked for is a few pages further
             out.append(Item("next", a["trail"][0], "AXLink", 300, 300, 240, 40, lambda: (a["tabs"].__setitem__(a["on"], a["trail"].pop(0)), self.did("page", a["tabs"][a["on"]]))))
+        elif "trail" in a:
+            out += [Item(f"set:{n}", n if role == "AXButton" else "", role, 300, 300 + 50 * i, 240, 40, lambda n=n: self.did("set", n)) for i, (n, role) in enumerate(a.get("choices", []))]
         if kind == BROWSER:
             out.append(Item("forward", "Forward", "AXButton", 224, 4, 26, 22, lambda: self.did("forward", self.front)))
         if kind == CHAT:
@@ -638,6 +640,7 @@ def install(sky, button, mac: Mac, clock: Clock, mind, hands_lag) -> None:
         spot_before=lambda *a: b"", app_windows=lambda: (mac.ids.get(mac.front, 99), 1, {1}), top_window=lambda x, y: {"kCGWindowNumber": mac.ids.get(mac.front, 99)},
         click_did_it=lambda *a: getattr(mac, "did_it", lambda: "UNKNOWN")() if getattr(mac, "same_spot", True) else "UNKNOWN",
         in_dock=lambda x, y: bool((it := mac.hit(x, y)) and it.role == "AXDockItem"),
+        changes_something=lambda x, y: bool((it := mac.hit(x, y)) and it.role == "AXSwitch"),
         text_at=lambda x, y: bool((it := mac.hit(x, y)) and it.role in EDITING),
         front_app=lambda: mac.front if mac.fresh else mac.known, _front=lambda: shot, _front_title=mac.title, open_windows=mac.windows, default_browser=lambda: mac.browser,
         get_os_context=lambda *a: mac.look() or f'App: {mac.front} | Window: "{mac.title()}"' + (f' | Focused: AXTextArea "{mac.focus}"' if mac.focus else ""),

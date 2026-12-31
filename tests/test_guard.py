@@ -1,3 +1,5 @@
+import guard
+import pytest
 from guard import ButtonLabel, Guard, allowed, intent_kind, is_question, key_kind, label_kind
 
 
@@ -289,3 +291,54 @@ def test_it_is_not_what_came_up_behind_it():
     g = Guard("Open Preview")
     g.hear("No, quit it")
     assert g.may_quit("Preview", named, True) and not g.may_quit("Slack", named, True, fell=True)
+
+
+@pytest.mark.parametrize("said", [
+    "I want to change my display resolution, take me there.",
+    "Open the bluetooth settings.",
+    "Okay, open bluetooth settings",
+    "take me to the wifi settings",
+    "Take me to notifications.",
+    "go to settings",
+    "open my mac's sound preferences",
+    "i need to fix my dns so take me to network settings",
+    "Can you take me there?",
+    "get me to the billing page",
+    "I'd like to look at my storage. Take me there please.",
+    "Show me the notification settings",
+    "open settings",
+])
+def test_they_only_want_to_be_taken_there(said):
+    assert guard.only_shown(said)
+
+
+@pytest.mark.parametrize("said", [
+    "open wifi settings and turn it off",
+    "turn on dark mode, then take me to safari",
+    "go to settings to turn on dark mode",
+    "I want dark mode on, open settings",
+    "take me to slack and mute it",
+    "open Slack",
+    "turn on sync",
+    "I want you to turn on wifi, take me there",
+    "change my resolution to 1600 in settings",
+    "take me to settings and change the resolution",
+    "open settings then turn on wifi",
+    "change my settings",
+    "I want to turn on dark mode",
+    "take me off the list",
+    "go to settings turn on dark mode",
+    "open settings to change preferences",
+])
+def test_they_want_it_done(said):
+    assert not guard.only_shown(said)
+
+
+def test_a_wish_may_go_on():
+    assert guard.only_wished("I want to change my sound") and guard.only_wished("I want to change my sound, take me")
+    assert not guard.only_wished("turn on sync") and not guard.only_wished("I want dark mode, turn it on for me") and not guard.only_wished("")
+
+
+def test_getting_rid_of_an_app_is_closing_it():
+    assert all(map(guard.only_quits, ["I'm done with Ledger, get rid of it.", "get rid of Zoom"]))
+    assert not any(map(guard.only_quits, ["get rid of Zoom, delete it", "get rid of zoom for good", "get rid of the notes file", "delete Zoom", "get rid of ledger from my mac", "I don't need Zoom, uninstall it and get rid of it", "quit zoom"]))

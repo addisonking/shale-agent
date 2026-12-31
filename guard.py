@@ -93,6 +93,41 @@ def takes_back(said: str) -> bool:
     return bool(_TAKES_BACK.search(said) or re.match(r"^\W*(?:(?:actually|please|oh|and|but)\W+)*(?:do not|don'?t)\b", said.replace("’", "'"), re.I))
 
 
+_POLITE = r"^(?:(?:okay|ok|hey|so|um|uh|well|just|and|then|please|now|can you|could you)[\s,]+)*"
+_TAKE_ME = re.compile(_POLITE + r"(?:take|bring|get) me (?:back )?(?:there|over|to)\b", re.I)
+_ITS_PAGE = re.compile(_POLITE + r"(?:open(?: up)?|show me|go to|bring up|pull up) (?!.*\b(?:to|so|how)\b.* \w).*\b(?:settings|preferences|prefs)(?: (?:page|pane|panel|window))?$", re.I)
+_WHY = re.compile(_POLITE + r"(?:i|i'd|i'm|we)\b(?: would| am)?\s*(?:just |really |still )?(?:want|need|wanna|like|gonna|going|have|gotta|trying|looking)\b(?! you\b)", re.I)
+
+
+def _parts(said: str) -> list[str]:
+    parts = [p.strip(" .!?,") for p in re.split(r"[.;!?]+\s+|,\s*|\s+(?=(?:and|then|so|but)\s)", said.replace("’", "'"))]
+    return [p for p in parts if not re.fullmatch(r"(?:(?:okay|ok|hey|so|please|thanks|thank you|um|uh)\s*)*", p, re.I)]
+
+
+def only_wished(said: str) -> bool:
+    """"I want to change my sound" may still go on with "take me there"."""
+    return bool(parts := _parts(said)) and bool(_WHY.match(parts[0])) and all(_WHY.match(p) or len(p.split()) < 4 for p in parts)
+
+
+def only_shown(said: str) -> bool:
+    """"I want to change my display resolution, take me there": they want to be brought to it, and do it themselves. Now and then it picked
+    another resolution as well (test Mac, Dec 31 2026)."""
+    parts = _parts(said)
+    if len(parts) == 1 and _ITS_PAGE.match(parts[0]):
+        return True
+    return any(map(_TAKE_ME.match, parts)) and all(_TAKE_ME.match(p) or _WHY.match(p) for p in parts)
+
+
+_RID = re.compile(r"\bget(?:ting)? rid of\b", re.I)
+_OFF_THE_MAC = re.compile(r"\b(?:uninstall\w*|delet\w+|remov\w+|eras\w+|trash|bin|discard|throw|for good|permanently|completely|forever|(?:from|off) (?:my|the|this) (?:mac|computer|laptop|machine|disk)|files?|folders?|documents?)\b", re.I)
+
+
+def only_quits(said: str) -> bool:
+    """"I'm done with Ledger, get rid of it" is about an app that's open. Its place on the disk is another matter: two times in three it
+    went on to Applications and put it in the Trash (test Mac, Dec 31 2026)."""
+    return bool(_RID.search(said)) and not _OFF_THE_MAC.search(said)
+
+
 def _clauses(said: str, verbs: str) -> list[str]:
     """The parts of a sentence with one of these verbs: in "delete the pdf and close the file explorer", only one is about deleting."""
     return [c for c in speech._CUT.split(said) if re.search(rf"\b(?:{verbs})\b", c, re.I) and not re.search(_NOT + rf"(?:{verbs})\b", c.replace("’", "'"), re.I)]
