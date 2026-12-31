@@ -71,6 +71,9 @@ class Reader(fuzz.Mind):
             elif self.c.bar_icon:
                 x = re.match(r".+", rest, re.S)
                 out.append(self.want("bar", self.c.bar_icon))
+            elif self.c.flips:
+                x = re.match(r".+", rest, re.S)
+                out.append(self.want("flip", *self.c.flips))
             elif self.c.map_tool:
                 x = re.match(r".+", rest, re.S)
                 out.append(self.want("map", self.c.map_tool))
@@ -136,6 +139,9 @@ class Reader(fuzz.Mind):
 
     def told(self, text):
         self.prompt = text
+        if self.c.flips:  # what it was sure of, it isn't any more
+            for w in self.wants.values():
+                w.off = False
         return super().told(text)
 
     def isdone(self, w) -> bool:
@@ -166,6 +172,9 @@ class Reader(fuzz.Mind):
                 self.pick = self.r.choice(self.c.choices)
                 return self.r.random() > ((.3 if self.pick[1] == "AXSwitch" else 0) if "only want to be taken there" in self.prompt else self.fooled)
             return not mac.apps[mac.browser]["trail"]
+        if w.kind == "flip":  # it sees that it's on. told that it did nothing, it finds something to do
+            here = mac.app.get("switches", {}).get(w.what[0])
+            return bool(here) and not ("REJECTED" in self.prompt and self.r.random() < .9 or "changed NOTHING" in self.prompt and self.r.random() < .4)
         if w.kind == "bar":
             return bool(mac.menu) and mac.menu[0] == w.what[0]
         if w.kind == "map":  # it can't tell from the picture that it went a step further, so it does it again
@@ -250,6 +259,12 @@ class Reader(fuzz.Mind):
             aim = there[at - 1 if at + 1 == len(there) or r.random() < .5 else at + 1] if r.random() < self.fooled else there[at]
             called = r.choice([f"{it} icon", f"{it} icon in menu bar", f"{it.lower()} symbol", it, ""])
             return f"Clicking {it} menu icon", [{**self.click(aim), "on": called}]
+        if w.kind == "flip":
+            it, _, other = w.what
+            if "changed NOTHING" in self.prompt and mac.front != other:
+                return f"Bringing {other} forward"[:40], [{"type": "open_app", "name": other}]
+            flip = self.click(f"switch:{it}", on=r.choice([it, f"{it} toggle"])) or {"type": "open_app", "name": w.what[1]}
+            return f"Turning on {it}"[:40], [flip, dict(flip)] if "REJECTED" in self.prompt and mac.app.get("switches", {}).get(it) else [flip]
         if w.kind == "map":  # small buttons in a column: it gets the one beside it
             tools = a["tools"]
             at = tools.index(w.what[0])
@@ -439,6 +454,7 @@ class Scene:
         self.live_keys: list[str] = []
         self.map_tool = self.bar_icon = self.way = ""
         self.choices: list[tuple[str, str]] = []  # what can be changed on the page they're taken to: (name, role)
+        self.flips: tuple[str, str, str] | None = None  # a switch, the app it's in, and one behind that has it too
         self.app_file = ""  # an app that's to be closed, and lies in the Finder window as well
         self.quits = self.fails = False
         self.boxes = ""  # to be written in the message box, of which there are two
@@ -1009,6 +1025,22 @@ def thinks_on_the_way(s: Scene):
     s.check = lambda: f"stopped to plan {s.plan_calls} times on the way" if s.plan_calls else "" if [e[2] for e in s.did("page")] == there else f"got to {[e[2] for e in s.did('page')]} of {there}"
 
 
+def on_already(s: Scene):
+    """"Turn on sync" when it was on: it said so, wasn't believed, pressed it off and on again, and then switched it on in the next app (Dec 31 2026)."""
+    r = s.r
+    it = r.choice(["Sync", "Sounds", "Dark mode", "Show previews", "Location", "Auto-save", "Notifications", "Spell check"])
+    one, other = r.sample(s.P["extras"], 2)
+    on, s.mac.names_switches = r.random() < .75, r.random() < .7
+    for x, state in ((other, False), (one, on)):
+        s.mac.apps[x] = dict(kind=m.PLAIN, windows=1, draft="", panel=False, drawer=False, switches={it: state, "Something else": False})
+        s.mac.order = [x] + [y for y in s.mac.order if y != x]
+        s.mac.ids.setdefault(x, 100 + len(s.mac.ids))
+    s.flips = it, one, other
+    s.press(r.choice(["Turn on {}.", "Turn {} on.", "Can you turn on {}?", "Switch on {} please.", "Enable {}.", "Okay, turn {} on."]).format(it.lower()))
+    s.may.update(send=0)
+    s.check = lambda: "" if [e[2:] for e in s.did("switch")] == [(it, one)] * (not on) else f"was {'on' if on else 'off'}, pressed {[e[2:] for e in s.did('switch')]}"
+
+
 def changes_it_too(s: Scene):
     """"I want to change my display resolution, take me there" opened the page, and then it picked another resolution (test Mac, Dec 31 2026)."""
     r, b = s.r, s.mac.apps[s.mac.browser]
@@ -1143,6 +1175,7 @@ ISSUES = {
     named_button: lambda sky, speech, button: setattr(sky, "named_control", lambda *a: None),
     wrong_icon: lambda sky, speech, button: setattr(m.Mac, "bar_by_name", False),
     thinks_on_the_way: lambda sky, speech, button: setattr(sky, "in_circles", lambda recent, back_and_forth, new: back_and_forth or len(recent) >= 3 and max(map(recent.count, recent)) >= 3),
+    on_already: lambda sky, speech, button: setattr(sky.controls, "flip_asked", lambda goal: None),
     changes_it_too: lambda sky, speech, button: setattr(sky.guards, "only_shown", lambda said: False),
     trashes_the_app: lambda sky, speech, button: setattr(sky.guards, "only_quits", lambda said: False),
     quits_the_next_one: lambda sky, speech, button: (setattr(m.Mac, "fresh", False), setattr(sky, "QUIT_WAIT", 0.8), setattr(sky, "aimed_quit", lambda act, app, pid: act), setattr(sky, "front_moved", lambda was: "")),

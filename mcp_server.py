@@ -51,7 +51,7 @@ MAX_SECONDS = 4.0  # and some apps take a millisecond for each
 MAX_EDGE = 1440
 SETTLE = 0.4  # an app needs a moment to draw what the last move did
 
-INSTRUCTIONS = """Control Mac apps: read a window as an accessibility tree and a screenshot, then click, type, scroll. Prefer a CLI, an API or a dedicated tool when there is one.
+INSTRUCTIONS = """Control Mac apps: read a window as an accessibility tree and a screenshot, then click, type, scroll. Prefer a CLI, an API or a dedicated tool when you know one that does it. Don't go looking for one first: a few clicks here take seconds.
 
 Call get_app_state for an app before acting on it, and again after acting: element_index and coordinates are only good for the latest state. Prefer element_index over x/y, and set_value over typing: those work without bringing the app to the front. x/y are pixels of the latest screenshot.
 

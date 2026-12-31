@@ -1601,7 +1601,7 @@ def test_a_small_change_never_proves_a_send():
     assert sky.needs_verify("Send it.", steps, False, None, [], "")
 
 
-@pytest.mark.parametrize("said, says", [("Turn on shuffle.", "Shuffle is already on"), ("Set the theme to dark.", "It's dark"), ("Open the settings.", "Settings is open")])
+@pytest.mark.parametrize("said, says", [("Turn up the volume.", "It's loud"), ("Set the theme to dark.", "It's dark"), ("Open the settings.", "Settings is open")])
 def test_done_before_doing_anything_gets_a_second_look(session, said, says):
     """Whatever it is: if it's so already it may say that again, and otherwise it does it."""
     done, click = {"type": "done", "message": says}, {"type": "click", "x": 100, "y": 40, "on": "That"}
@@ -1609,3 +1609,39 @@ def test_done_before_doing_anything_gets_a_second_look(session, said, says):
     assert [a["type"] for a in actions] == ["done"] and session.result == says
     _, actions = session([lambda: [dict(done)], lambda: [dict(click)], lambda: [dict(done)]], [], said)
     assert [a["type"] for a in actions][0] == "click"
+
+
+def switch_run(session, monkeypatch, states, turns, second_look=True, said="Turn on sync."):
+    """`states`: what macOS says about that switch, each time it's asked. The last one stays."""
+    left, looks = list(states), []
+    monkeypatch.setattr(sky.controls, "switch", lambda pid, name: left.pop(0) if len(left) > 1 else left[0])
+    monkeypatch.setattr(sky, "label_at", lambda x, y: "")
+    monkeypatch.setattr(sky, "verify_done", lambda *a: looks.append(1) or (second_look, "" if second_look else "sync is off"))
+    _, actions = session(turns, [], said)
+    return [a["type"] for a in actions], len(looks)
+
+
+SAYS_SO, FLIPS = {"type": "done", "message": "Sync is already on"}, {"type": "click", "x": 236, "y": 256, "on": "Sync toggle"}
+
+
+@pytest.mark.parametrize("macos", [True, None])
+def test_a_switch_that_is_on_already_stays_on(session, monkeypatch, macos):
+    """It said so and wasn't believed: off, on again, and then the one in another app (Dec 31 2026)."""
+    assert switch_run(session, monkeypatch, [macos], [lambda: [dict(SAYS_SO)], lambda: [dict(FLIPS), dict(FLIPS)]])[0] == ["done"]
+    assert session.result == "Sync is already on"
+
+
+def test_a_switch_it_only_thinks_is_on(session, monkeypatch):
+    turns = lambda: [lambda: [dict(SAYS_SO)], lambda: [dict(FLIPS)], lambda: [dict(SAYS_SO)]]
+    assert switch_run(session, monkeypatch, [False, False, True], turns())[0][0] == "click"  # macOS knows better
+    monkeypatch.setattr(sky, "needs_verify", lambda goal, steps, *a: not steps)
+    assert "click" in switch_run(session, monkeypatch, [None], turns(), second_look=False)[0]
+
+
+def test_it_never_presses_a_switch_that_is_right(session, monkeypatch):
+    assert switch_run(session, monkeypatch, [True], [lambda: [dict(FLIPS), dict(FLIPS)]] * 3)[0] == [] and session.result == "Sync is on"
+    assert switch_run(session, monkeypatch, [False], [lambda: [dict(FLIPS)]] * 3, said="Turn off sync.")[0] == [] and session.result == "Sync is off"
+    # off, then on after one press: the second of the two is the one that's stopped
+    assert switch_run(session, monkeypatch, [False, True], [lambda: [dict(FLIPS), dict(FLIPS)], lambda: [dict(SAYS_SO)]])[0][:1] == ["click"]
+    # another one is not that one
+    assert switch_run(session, monkeypatch, [True], [lambda: [{**FLIPS, "on": "Sounds"}], lambda: [dict(SAYS_SO)]])[0][0] == "click"

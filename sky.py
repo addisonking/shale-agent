@@ -1813,7 +1813,7 @@ def changes_something(px: float, py: float) -> bool:
         above = []
         while err == 0 and node is not None and len(above) < 14:
             role, sub = _ax(node, "AXRole"), _ax(node, "AXSubrole")
-            if role in ("AXSlider", "AXIncrementor") or role == "AXCheckBox" and sub != "AXToggleButton" or role == "AXRadioButton" and sub != "AXTabButton" and "AXTabGroup" != _ax(_ax(node, "AXParent"), "AXRole"):
+            if role in ("AXSlider", "AXIncrementor") or sub == "AXSwitch" or role == "AXCheckBox" and sub != "AXToggleButton" or role == "AXRadioButton" and sub != "AXTabButton" and "AXTabGroup" != _ax(_ax(node, "AXParent"), "AXRole"):
                 return True
             if role == "AXPopUpButton" and "AXMenuItem" in above:
                 return True
@@ -4050,12 +4050,14 @@ def run_task(
         aborted_by_steer = False
 
         # Guard against premature done batched in the same turn as mutating actions
+        flip = controls.flip_asked(_LEAD_IN.sub("", goal))
         has_mutating = any(str(a.get("type", "")).lower() not in ("done", "answer", "wait") for a in actions)
         if has_mutating:
             if the_rest or not wants_answer(goal):
                 claim = next((str(a.get("message") or "") for a in actions if str(a.get("type", "")).lower() in ("done", "answer")), "")
             actions = [a for a in actions if str(a.get("type", "")).lower() not in ("done", "answer")]
-        elif turn == 1 and not asked_to_quit and actions and str(actions[0].get("type", "")).lower() in ("done", "answer"):
+        elif turn == 1 and not asked_to_quit and actions and str(actions[0].get("type", "")).lower() in ("done", "answer") and not (
+                flip and not before and controls.switch(front_pid(), flip[0]) in (flip[1], None)):  # None: `verify_done` has a look
             # Reject lazy turn-1 hallucinated "done" on imperative action commands
             trimmed = _LEAD_IN.sub("", goal.strip())
             first_word = re.sub(r"[^a-z]", "", (trimmed.split()[0].lower() if trimmed else ""))
@@ -4322,6 +4324,18 @@ def run_task(
                         return final_msg
                     notes.append(f"BLOCKED click: {(real or on or 'that')[:40]!r} changes something, and they only want to be taken there. If it's open, emit done")
                     _log(event="only_shown", turn=turn, action=act)
+                    claim = ""
+                    break
+                if flip and not before and flip[0] in map(controls._switch_name, (real or "", on)) and controls.switch(front_pid(), flip[0]) == flip[1]:
+                    # told that it had to do something, it switched it off and on again, saw no difference, and went for the one in the next app (Dec 31 2026)
+                    guard.kept += 1
+                    if guard.kept > 1:
+                        final_msg = f"{flip[0].capitalize()} is {'on' if flip[1] else 'off'}"
+                        _log(event="done", turn=turn, msg=final_msg)
+                        _remember(base, goal, final_msg)
+                        return final_msg
+                    notes.append(f"BLOCKED click: macOS says {flip[0]!r} is {'on' if flip[1] else 'off'} already, and this would undo it. Emit done")
+                    _log(event="already_so", turn=turn, action=act)
                     claim = ""
                     break
                 if presses_back(real or on, set(), goal):
