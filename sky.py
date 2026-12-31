@@ -68,8 +68,8 @@ Actions:
 - {"type": "open_app", "name": "Calculator"}
 - {"type": "close_window", "app": "Preview"}  (closes a window cleanly; omit "app" for front window; "minimize": true to minimize; not for a single tab)
 - {"type": "quit_app", "name": "Preview"}  (quits a running app cleanly without opening it; ONLY for apps the user named to close/quit; add "force": true only if they said force quit)
-- {"type": "click_menubar", "app": "Shale"}  (clicks a menu bar status icon directly, by the app's name or its own, like "Battery"; optional "index": 1 for a second icon)
-- {"type": "open_url", "url": "https://x.com"}  (optional "app" for a specific browser, omit for default browser; or a local path like "~/Downloads" to show it in Finder; a file ends up selected, cmd+o opens it; or a page of System Settings by name, like "x-apple.systempreferences:Bluetooth")
+- {"type": "click_menubar", "app": "Shale"}  (clicks an app's menu bar status icon directly; optional "index": 1 for a second icon)
+- {"type": "open_url", "url": "https://x.com"}  (optional "app" for a specific browser, omit for default browser; or a local path like "~/Downloads" to show it in Finder; a file ends up selected, cmd+o opens it)
 - {"type": "think"}  (alone, to get a careful Plan before acting)
 - {"type": "done", "message": "<=15 words answer"}
 
