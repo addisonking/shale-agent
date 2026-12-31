@@ -2,6 +2,7 @@
 name = "shale-agent"
 version = "0.1.0"
 description = "computer use for the mac: spoken commands for shale, and an MCP server for other agents"
+license = "MIT"
 requires-python = ">=3.12,<3.14"
 dependencies = [
     "httpx>=0.28.0",
